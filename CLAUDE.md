@@ -6,7 +6,7 @@ A learning project in low-latency Java. Read private/SPEC.md (not in Git) before
 
 ## Scope
 
-- Work on one milestone at a time. Current: **milestone 1**. Do not start the next one
+- Work on one milestone at a time. Current: **milestone 2**. Do not start the next one
   or add its dependencies until told to.
 - Write everything from general knowledge. Never use any employer's code, message
   formats or internal design details.
@@ -37,6 +37,17 @@ A learning project in low-latency Java. Read private/SPEC.md (not in Git) before
 - One class: `mvn test -Dtest=RiskHandlerTest`
 - Format the code: `mvn spotless:apply`
 - Tests, format and style rules: `mvn verify`
+- Benchmarks: `mvn compile exec:exec`. Settings are the `bench.` properties in `pom.xml`. Results
+  go to `results/`.
+
+## Benchmark design
+
+- Latency runs from a message's intended time to when the recorder handles it. The schedule never
+  moves when the generator falls behind.
+- The baseline creates a new `OrderEvent` for each message. Preallocated events and primitive state
+  belong to milestone 3.
+- `OrderFlow` allocates nothing, so that garbage comes only from the code being measured.
+- Every run has its own JVM, and the setups alternate.
 
 ## Decisions the tests rely on
 

@@ -1,0 +1,115 @@
+package riskengine;
+
+import com.lmax.disruptor.BusySpinWaitStrategy;
+import com.lmax.disruptor.ExceptionHandler;
+import com.lmax.disruptor.RingBuffer;
+import com.lmax.disruptor.dsl.Disruptor;
+import com.lmax.disruptor.dsl.ProducerType;
+import com.lmax.disruptor.util.DaemonThreadFactory;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * The ring buffer and its handlers: the risk handler, then the latency recorder. Each handler has
+ * its own thread, which busy-spins while it waits. Only one thread may call {@link #send}.
+ */
+public final class Pipeline implements AutoCloseable
+{
+
+  /** Slots in the ring buffer, a power of two. */
+  private static final int RING_SIZE = 16_384;
+
+  /** Runs the handlers. */
+  private final Disruptor<EventSlot> disruptor;
+  /** Where messages are published. */
+  private final RingBuffer<EventSlot> ringBuffer;
+  /** Decides what each message contains. */
+  private final OrderFlow flow;
+  /** The last handler. */
+  private final LatencyRecorder recorder;
+  /** The first exception thrown by a handler, or null. */
+  private final AtomicReference<Throwable> failure = new AtomicReference<>();
+
+  /**
+   * Creates the pipeline and starts its handler threads.
+   *
+   * @param flow decides what each message contains
+   * @param riskHandler checks each message; from now on only its handler thread may use it
+   * @param recorder records each result
+   */
+  public Pipeline(OrderFlow flow, RiskHandler riskHandler, LatencyRecorder recorder)
+  {
+    this.flow = flow;
+    this.recorder = recorder;
+    disruptor = new Disruptor<>(EventSlot::new, RING_SIZE, DaemonThreadFactory.INSTANCE,
+        ProducerType.SINGLE, new BusySpinWaitStrategy());
+    disruptor.setDefaultExceptionHandler(new FailureKeeper());
+    disruptor.handleEventsWith((slot, sequence, endOfBatch) -> riskHandler.onEvent(slot.event))
+        .then(recorder);
+    ringBuffer = disruptor.start();
+  }
+
+  /**
+   * Publishes the next message. Waits if the ring buffer is full, which makes later messages late.
+   *
+   * @param sequence position in the stream, starting at 0
+   * @param intendedTime when the message was due, in nanoseconds
+   */
+  public void send(long sequence, long intendedTime)
+  {
+    OrderEvent event = new OrderEvent();
+    event.sequence = sequence;
+    event.intendedTime = intendedTime;
+    flow.next(event);
+
+    long slot = ringBuffer.next();
+    ringBuffer.get(slot).event = event;
+    ringBuffer.publish(slot);
+  }
+
+  /**
+   * Waits until the recorder has seen the last message.
+   *
+   * @throws InterruptedException if the thread is interrupted while waiting
+   * @throws IllegalStateException if a handler threw an exception
+   */
+  public void awaitLast() throws InterruptedException
+  {
+    boolean done = false;
+    while (!done) {
+      done = recorder.awaitLast(100);
+      if (failure.get() != null) {
+        throw new IllegalStateException("a handler failed", failure.get());
+      }
+    }
+  }
+
+  /** Stops the handler threads without waiting for messages still in the ring buffer. */
+  @Override
+  public void close()
+  {
+    disruptor.halt();
+  }
+
+  /** Keeps the first exception from a handler, so that a run with a failure gives no result. */
+  private final class FailureKeeper implements ExceptionHandler<EventSlot>
+  {
+
+    @Override
+    public void handleEventException(Throwable exception, long sequence, EventSlot slot)
+    {
+      failure.compareAndSet(null, exception);
+    }
+
+    @Override
+    public void handleOnStartException(Throwable exception)
+    {
+      failure.compareAndSet(null, exception);
+    }
+
+    @Override
+    public void handleOnShutdownException(Throwable exception)
+    {
+      failure.compareAndSet(null, exception);
+    }
+  }
+}

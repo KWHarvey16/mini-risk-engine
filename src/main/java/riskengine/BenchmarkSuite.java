@@ -1,0 +1,163 @@
+package riskengine;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.ToLongFunction;
+
+/**
+ * Measures every setup several times, each run in its own JVM, and prints a summary. Settings are
+ * system properties that start with {@code bench.}; the defaults are in pom.xml.
+ */
+public final class BenchmarkSuite
+{
+
+  /** The flag that selects each setup's garbage collector, by the setup's letter in the spec. */
+  private static final Map<String, String> COLLECTOR_FLAGS = new LinkedHashMap<>();
+
+  static {
+    COLLECTOR_FLAGS.put("A", "-XX:+UseG1GC");
+    COLLECTOR_FLAGS.put("B", "-XX:+UseZGC");
+  }
+
+  /** Not used: this class has only static methods. */
+  private BenchmarkSuite()
+  {
+  }
+
+  /**
+   * Runs the suite.
+   *
+   * @param args not used
+   * @throws IOException if a run cannot be started or its result cannot be read
+   * @throws InterruptedException if the suite is interrupted
+   */
+  public static void main(String[] args) throws IOException, InterruptedException
+  {
+    int runs = Integer.getInteger("bench.runs");
+    String warmup = System.getProperty("bench.warmup");
+    String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss"));
+    Path file = Path.of("results", "baseline_" + time + ".csv");
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, BenchmarkResult.CSV_HEADER + "\n");
+
+    // Alternate the setups, so that a slow change in the machine affects all of them.
+    String cpu = cpuName();
+    for (int run = 1; run <= runs; run++) {
+      for (String setup : COLLECTOR_FLAGS.keySet()) {
+        startRun(setup, run, warmup, cpu, file);
+      }
+    }
+    for (String setup : COLLECTOR_FLAGS.keySet()) {
+      startRun(setup, 1, "0", cpu, file);
+    }
+
+    List<String> lines = Files.readAllLines(file);
+    System.out.println();
+    System.out.print(summary(
+        lines.subList(1, lines.size()).stream().map(BenchmarkResult::fromCsv).toList()));
+    System.out.println("Every run: " + file);
+  }
+
+  /**
+   * Formats the results as a Markdown table in microseconds, with one row for each setup and
+   * warm-up. Percentiles are the median over the runs, and max is the highest of all runs.
+   *
+   * @param results the results of every run
+   * @return the table
+   */
+  static String summary(List<BenchmarkResult> results)
+  {
+    Map<String, List<BenchmarkResult>> groups = new LinkedHashMap<>();
+    for (BenchmarkResult result : results) {
+      String name = result.setup() + (result.warmup() == 0 ? ", no warm-up" : "");
+      groups.computeIfAbsent(name, key -> new ArrayList<>()).add(result);
+    }
+
+    StringBuilder table = new StringBuilder();
+    table.append("| Setup | Runs | p50 (us) | p99 (us) | p99.9 (us) | max (us) |\n");
+    table.append("| --- | --- | --- | --- | --- | --- |\n");
+    groups.forEach((name, group) -> {
+      long max = group.stream().mapToLong(BenchmarkResult::max).max().orElseThrow();
+      table.append(String.format("| %s | %d | %.1f | %.1f | %.1f | %.1f |%n", name, group.size(),
+          median(group, BenchmarkResult::p50) / 1e3, median(group, BenchmarkResult::p99) / 1e3,
+          median(group, BenchmarkResult::p999) / 1e3, max / 1e3));
+    });
+    return table.toString();
+  }
+
+  /**
+   * Finds the middle value, or the higher of the two middle values.
+   *
+   * @param results at least one result
+   * @param field the value to compare
+   * @return the median
+   */
+  private static long median(List<BenchmarkResult> results, ToLongFunction<BenchmarkResult> field)
+  {
+    long[] sorted = results.stream().mapToLong(field).sorted().toArray();
+    return sorted[sorted.length / 2];
+  }
+
+  /**
+   * Runs {@link BenchmarkRun} in a new JVM and waits for it to finish.
+   *
+   * @param setup the setup's letter
+   * @param run which repetition this is
+   * @param warmup messages to discard before measuring
+   * @param cpu processor name, to store with the result
+   * @param file the file that the run adds its result to
+   * @throws IOException if the JVM cannot be started
+   * @throws InterruptedException if the suite is interrupted
+   * @throws IllegalStateException if the run fails
+   */
+  private static void startRun(String setup, int run, String warmup, String cpu, Path file)
+      throws IOException, InterruptedException
+  {
+    System.out.println("Setup " + setup + ", run " + run + ", warm-up " + warmup);
+    String heap = System.getProperty("bench.heap");
+    List<String> command = List.of(Path.of(System.getProperty("java.home"), "bin", "java")
+        .toString(), COLLECTOR_FLAGS.get(setup), "-Xms" + heap, "-Xmx" + heap,
+        "-XX:+AlwaysPreTouch", "-Dbench.cpu=" + cpu, "-cp", System.getProperty("java.class.path"),
+        BenchmarkRun.class.getName(), setup, String.valueOf(run), System.getProperty("bench.rate"),
+        warmup, System.getProperty("bench.messages"), file.toString());
+    int exitCode = new ProcessBuilder(command).inheritIO().start().waitFor();
+    if (exitCode != 0) {
+      throw new IllegalStateException("the run failed with exit code " + exitCode);
+    }
+  }
+
+  /**
+   * Asks the operating system for the processor's name.
+   *
+   * @return the name, or "unknown"
+   * @throws IOException if the name cannot be read
+   */
+  private static String cpuName() throws IOException
+  {
+    Path cpuInfo = Path.of("/proc/cpuinfo");
+    if (Files.exists(cpuInfo)) {
+      return Files.readAllLines(cpuInfo).stream().filter(line -> line.startsWith("model name"))
+          .map(line -> line.substring(line.indexOf(':') + 1).strip()).findFirst()
+          .orElse("unknown");
+    }
+    if (System.getProperty("os.name").startsWith("Windows")) {
+      String key = "HKLM\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0";
+      Process process = new ProcessBuilder("reg", "query", key, "/v", "ProcessorNameString")
+          .start();
+      try (BufferedReader reader = process.inputReader()) {
+        return reader.lines().filter(line -> line.contains("REG_SZ"))
+            .map(line -> line.substring(line.indexOf("REG_SZ") + 6).strip()).findFirst()
+            .orElse("unknown");
+      }
+    }
+    return "unknown";
+  }
+}
