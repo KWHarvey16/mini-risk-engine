@@ -24,10 +24,18 @@ public final class Generator
     void send(long sequence, long intendedTime);
   }
 
+  /**
+   * Most messages in one run. A message number up to this, multiplied by the nanoseconds in a
+   * second, still fits in a {@code long}.
+   */
+  public static final long MAX_COUNT = Long.MAX_VALUE / 1_000_000_000;
+
   /** Messages per second. */
   private final long ratePerSecond;
+
   /** The current time in nanoseconds. Like {@link System#nanoTime()}, it can be negative. */
   private final LongSupplier clock;
+
   /** Where the messages go. */
   private final Sink sink;
 
@@ -53,10 +61,26 @@ public final class Generator
    * Sends the messages on schedule, and returns once the last one is sent. A message is never sent
    * before its intended time. One that is already late is sent at once.
    *
-   * @param count how many messages to send
+   * @param count how many messages to send, from 0 to {@link #MAX_COUNT}
+   * @throws IllegalArgumentException if count is out of range
    */
   public void run(long count)
   {
-    throw new UnsupportedOperationException("TODO: the pacing loop");
+    if (count < 0 || count > MAX_COUNT) {
+      throw new IllegalArgumentException(
+          "count must be from 0 to " + MAX_COUNT + ", but was " + count);
+    }
+
+    long sequence = 0;
+    long startTime = clock.getAsLong();
+    long nextIntendedTime = startTime;
+    while (sequence < count) {
+      long curTime = clock.getAsLong(); // can be negative
+      if (curTime - nextIntendedTime >= 0) {
+        sink.send(sequence, nextIntendedTime);
+        sequence++;
+        nextIntendedTime = startTime + sequence * 1_000_000_000 / ratePerSecond;
+      }
+    }
   }
 }

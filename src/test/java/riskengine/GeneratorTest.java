@@ -157,6 +157,23 @@ class GeneratorTest
         () -> new Generator(0, this::readClock, this::send));
   }
 
+  /** The number of messages cannot be negative. */
+  @Test
+  void refusesANegativeCount()
+  {
+    assertThrows(IllegalArgumentException.class, () -> run(RATE, -1));
+    assertEquals(0, sequences.size());
+  }
+
+  /** A count so large that the schedule could overflow is refused before anything is sent. */
+  @Test
+  void refusesACountAboveTheMaximum()
+  {
+    assertThrows(IllegalArgumentException.class, () -> run(RATE, Generator.MAX_COUNT + 1));
+    assertThrows(IllegalArgumentException.class, () -> run(RATE, Long.MAX_VALUE));
+    assertEquals(0, sequences.size());
+  }
+
   /** Checks that every intended time is a whole number of intervals after the first. */
   private void assertOnSchedule()
   {
