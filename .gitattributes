@@ -1,0 +1,2 @@
+# Use LF everywhere, whatever core.autocrlf is set to.
+* text=auto eol=lf

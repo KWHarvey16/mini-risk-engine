@@ -1,7 +1,8 @@
 target/
 .idea/
 *.iml
-.vscode/
+.vscode/*
+!.vscode/settings.json
 .classpath
 .project
 .settings/

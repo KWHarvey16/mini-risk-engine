@@ -12,6 +12,17 @@ A learning project in low-latency Java. Read private/SPEC.md (not in Git) before
   formats or internal design details.
 - Do not weaken or delete a test to make it pass. If a test looks wrong, say so.
 
+## Code style
+
+- After changing Java files, run `mvn spotless:apply`, then `mvn verify`. Both must pass before
+  a commit.
+- The layout is defined in `config/eclipse-formatter.xml`, which VS Code also uses: 2-space
+  indentation, 4 spaces for a continued line, and at most 100 characters per line. Types and
+  methods open their brace on a new line; `if`, `for` and other blocks open it on the same line,
+  with `else` and `catch` on a new line.
+- `config/checkstyle.xml` has the rules a formatter cannot apply, such as missing Javadoc.
+- Fix the code instead of suppressing a rule. If a rule seems wrong, say so.
+
 ## Javadoc
 
 - Every Java file has complete Javadoc: each class, constructor, method and field, whatever
@@ -24,6 +35,8 @@ A learning project in low-latency Java. Read private/SPEC.md (not in Git) before
 
 - All tests: `mvn test`
 - One class: `mvn test -Dtest=RiskHandlerTest`
+- Format the code: `mvn spotless:apply`
+- Tests, format and style rules: `mvn verify`
 
 ## Decisions the tests rely on
 
