@@ -23,6 +23,8 @@
     <bench.wait>busy-spin</bench.wait>
     <!-- "none", or the CPUs of the generator, journal, risk handler and recorder: 0+2+4+6. -->
     <bench.cpus>none</bench.cpus>
+    <!-- "true" makes a Flight Recorder file for each run, to explain results, not to measure. -->
+    <bench.jfr>false</bench.jfr>
     <bench.warmup>1000000</bench.warmup>
     <bench.messages>10000000</bench.messages>
     <bench.runs>5</bench.runs>
@@ -79,6 +81,7 @@
             <argument>-Dbench.rate=${bench.rate}</argument>
             <argument>-Dbench.wait=${bench.wait}</argument>
             <argument>-Dbench.cpus=${bench.cpus}</argument>
+            <argument>-Dbench.jfr=${bench.jfr}</argument>
             <argument>-Dbench.warmup=${bench.warmup}</argument>
             <argument>-Dbench.messages=${bench.messages}</argument>
             <argument>-Dbench.runs=${bench.runs}</argument>

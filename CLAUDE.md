@@ -57,6 +57,8 @@ A learning project in low-latency Java. Read private/SPEC.md (not in Git) before
 - Every run has its own JVM, and the variants alternate.
 - `bench.rate`, `bench.wait` and `bench.cpus` can be lists separated by commas. Every combination is
   measured. The defaults, `busy-spin` and `none`, are what milestones 2 to 4 used.
+- `bench.jfr=true` adds a Flight Recorder file to each run. Those runs explain results and are never
+  used as results. Their files start with `jfr_`.
 - The thread that sends the messages is pinned last. On Linux, the threads that a pinned thread
   starts are pinned too.
 - `README.md` has the method and the results. Only runs on the physical Linux machine count as

@@ -115,3 +115,28 @@ mvn compile exec:exec "-Dbench.rate=100000,200000,500000,1000000,2000000,5000000
 logical CPUs can share a physical core, and busy-spinning threads should not share one. On Linux,
 `lscpu -e` shows which core each CPU belongs to. Pinning works on Linux and Windows. It does not
 keep other programs off those CPUs; the Linux boot option `isolcpus` does that for most of them.
+
+### Finding out why
+
+Java Flight Recorder shows what allocated and what paused. This records every run:
+
+```
+mvn compile exec:exec "-Dbench.jfr=true" "-Dbench.runs=1"
+```
+
+Recording slows the run and allocates memory itself, so use these runs to explain a result, not as
+a result. Their files in `results/` start with `jfr_`. To look inside a recording, replace the file
+name in these:
+
+```
+jfr view allocation-by-thread results/recording.jfr
+jfr view allocation-by-site results/recording.jfr
+jfr view gc-pauses results/recording.jfr
+```
+
+The handler threads are named `journal`, `risk` and `recorder`, and `main` is the generator. Each
+allocates a little while it starts and Java loads its classes. To see when each sample was taken:
+
+```
+jfr print --events jdk.ObjectAllocationSample results/recording.jfr
+```

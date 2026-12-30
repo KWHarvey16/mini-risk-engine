@@ -20,6 +20,10 @@ import java.util.function.ToLongFunction;
  * <p>This code measures setups C and D with the journal added. The four setups in the spec have no
  * journal, and are measured from Git tags: A and B from {@code allocating-baseline}, C and D from
  * {@code no-allocation-baseline}.
+ *
+ * <p>With {@code bench.jfr} set to true, each JVM also makes a Flight Recorder file. Recording
+ * slows the run and allocates memory of its own, so those results go to files that start with
+ * {@code jfr_}, and are only for finding out what happened.
  */
 public final class BenchmarkSuite
 {
@@ -73,7 +77,8 @@ public final class BenchmarkSuite
     List<Variant> variants = variants(System.getProperty("bench.rate"),
         System.getProperty("bench.wait"), System.getProperty("bench.cpus"));
     String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss"));
-    Path file = Path.of("results", "journal_" + time + ".csv");
+    Path file = Path.of("results",
+        (Boolean.getBoolean("bench.jfr") ? "jfr_" : "journal_") + time + ".csv");
     Files.createDirectories(file.getParent());
     Files.writeString(file, BenchmarkResult.CSV_HEADER + "\n");
 
@@ -170,8 +175,9 @@ public final class BenchmarkSuite
   }
 
   /**
-   * Runs {@link BenchmarkRun} in a new JVM and waits for it to finish. The JVM's pause log goes
-   * next to the results file, and so does its journal, which is deleted after the run.
+   * Runs {@link BenchmarkRun} in a new JVM and waits for it to finish. The JVM's pause log and
+   * any Flight Recorder file go next to the results file. So does its journal, which is deleted
+   * after the run.
    *
    * @param variant the settings to measure
    * @param run which repetition this is
@@ -200,6 +206,10 @@ public final class BenchmarkSuite
     command.addAll(COLLECTOR_FLAGS.get(setup));
     command.addAll(List.of("-Xms" + heap, "-Xmx" + heap, "-XX:+AlwaysPreTouch"));
     command.addAll(PauseLog.flags(pauseLog));
+    if (Boolean.getBoolean("bench.jfr")) {
+      Path recording = file.resolveSibling(runName + ".jfr");
+      command.add("-XX:StartFlightRecording=settings=profile,filename=" + recording);
+    }
     command.add("--enable-native-access=ALL-UNNAMED"); // Pinning calls the operating system.
     command.addAll(List.of("-Dbench.cpu=" + cpu, "-cp", System.getProperty("java.class.path"),
         BenchmarkRun.class.getName(), setup, String.valueOf(run), String.valueOf(variant.rate()),
