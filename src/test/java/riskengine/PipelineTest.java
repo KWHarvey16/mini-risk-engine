@@ -4,13 +4,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /** Tests the ring buffer and its handlers together, without the generator. */
 @Timeout(value = 30, threadMode = SEPARATE_THREAD)
@@ -27,13 +32,16 @@ class PipelineTest
   private Path directory;
 
   /** The handlers process every message once, with the same results as on a single thread. */
-  @Test
-  void givesTheSameResultsAsASingleThread() throws IOException, InterruptedException
+  @ParameterizedTest
+  @EnumSource
+  void givesTheSameResultsAsASingleThread(WaitMode waitMode)
+      throws IOException, InterruptedException
   {
     LatencyRecorder recorder = new LatencyRecorder(System::nanoTime, WARMUP, MEASURED);
     Path file = directory.resolve("journal");
     try (Journal journal = new Journal(file, WARMUP + MEASURED);
-        Pipeline pipeline = new Pipeline(new OrderFlow(1), journal, newHandler(), recorder)) {
+        Pipeline pipeline = new Pipeline(new OrderFlow(1), journal, newHandler(), recorder,
+            waitMode, CpuLayout.UNPINNED)) {
       for (int i = 0; i < WARMUP + MEASURED; i++) {
         pipeline.send(i, System.nanoTime());
       }
@@ -73,6 +81,7 @@ class PipelineTest
 
       Throwable thrown = assertThrows(IllegalStateException.class, pipeline::awaitLast);
       assertInstanceOf(ArrayIndexOutOfBoundsException.class, thrown.getCause());
+      assertEquals("the risk handler failed", thrown.getMessage());
     }
   }
 
@@ -87,7 +96,42 @@ class PipelineTest
         pipeline.send(i, System.nanoTime());
       }
 
-      assertThrows(IllegalStateException.class, pipeline::awaitLast);
+      Throwable thrown = assertThrows(IllegalStateException.class, pipeline::awaitLast);
+      assertEquals("the journal handler failed", thrown.getMessage());
+    }
+  }
+
+  /** The recorder's thread, the last to start, runs on the last CPU in the layout. */
+  @Test
+  void pinsTheHandlerThreads() throws IOException, InterruptedException
+  {
+    assumeTrue(CpuPinningTest.isSupported() && Runtime.getRuntime().availableProcessors() >= 4);
+    AtomicInteger cpu = new AtomicInteger(-1);
+    AtomicReference<String> thread = new AtomicReference<>();
+    LatencyRecorder recorder = new LatencyRecorder(() -> {
+      cpu.set(CpuPinningTest.currentCpu());
+      thread.set(Thread.currentThread().getName());
+      return System.nanoTime();
+    }, 0, 1);
+    try (Journal journal = new Journal(directory.resolve("journal"), 1);
+        Pipeline pipeline = new Pipeline(new OrderFlow(1), journal, newHandler(), recorder,
+            WaitMode.BLOCKING, new CpuLayout(0, 1, 2, 3))) {
+      pipeline.send(0, System.nanoTime());
+      pipeline.awaitLast();
+    }
+
+    assertEquals(3, cpu.get());
+    assertEquals("recorder", thread.get());
+  }
+
+  /** A CPU that does not exist is reported before any message is sent. */
+  @Test
+  void reportsACpuThatDoesNotExist() throws IOException
+  {
+    LatencyRecorder recorder = new LatencyRecorder(System::nanoTime, 0, 1);
+    try (Journal journal = new Journal(directory.resolve("journal"), 1)) {
+      assertThrows(RuntimeException.class, () -> new Pipeline(new OrderFlow(1), journal,
+          newHandler(), recorder, WaitMode.BLOCKING, new CpuLayout(0, 1, 9_999, 3)));
     }
   }
 

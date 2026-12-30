@@ -6,7 +6,7 @@ A learning project in low-latency Java. Read private/SPEC.md (not in Git) before
 
 ## Scope
 
-- Work on one milestone at a time. Current: **milestone 4**. Do not start the next one
+- Work on one milestone at a time. Current: **milestone 5**. Do not start the next one
   or add its dependencies until told to.
 - Write everything from general knowledge. Never use any employer's code, message
   formats or internal design details.
@@ -54,7 +54,13 @@ A learning project in low-latency Java. Read private/SPEC.md (not in Git) before
 - Run D's heap (`bench.epsilonHeap`) must stay too small for one object per message. Otherwise D
   could finish even though the hot path allocates.
 - `OrderFlow` allocates nothing, so that garbage comes only from the code being measured.
-- Every run has its own JVM, and the setups alternate.
+- Every run has its own JVM, and the variants alternate.
+- `bench.rate`, `bench.wait` and `bench.cpus` can be lists separated by commas. Every combination is
+  measured. The defaults, `busy-spin` and `none`, are what milestones 2 to 4 used.
+- The thread that sends the messages is pinned last. On Linux, the threads that a pinned thread
+  starts are pinned too.
+- `README.md` has the method and the results. Only runs on the physical Linux machine count as
+  results.
 - Each JVM logs its pauses next to the results file. A max latency far above `max_pause_ns` came
   from outside the JVM.
 
