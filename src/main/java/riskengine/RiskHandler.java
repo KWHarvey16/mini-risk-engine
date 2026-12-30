@@ -16,8 +16,7 @@ import static riskengine.OrderEvent.TYPE_CANCEL;
 import static riskengine.OrderEvent.TYPE_FILL;
 import static riskengine.OrderEvent.TYPE_NEW;
 
-import java.util.HashMap;
-import java.util.Map;
+import riskengine.OrderTable.Order;
 
 /**
  * Accepts or rejects each order event against its client's limits, and keeps the positions,
@@ -30,14 +29,22 @@ public final class RiskHandler
 
   /** The limits that new orders are checked against. */
   private final RiskLimits limits;
+
   /** Total value reserved by open orders, by client ID. */
   private final long[] clientExposure;
-  /** Filled position in shares, by client ID and then symbol ID. */
-  private final long[][] clientPositions;
+
+  /** Filled position in shares, for every client and symbol. See {@link #positionIndex}. */
+  private final long[] clientPositions;
+
+  /** Number of symbols, which is also how many positions each client has. */
+  private final int symbolCount;
+
   /** Open orders by order ID. */
-  private final Map<Long, OpenOrder> openOrderMap;
+  private final OrderTable orderTable;
+
   /** How many orders can be open at once, over all clients. */
   private final long maxOpenOrders;
+
   /** How many orders are open now. */
   private long openOrderCount = 0;
 
@@ -54,13 +61,18 @@ public final class RiskHandler
     this.limits = limits;
     this.maxOpenOrders = maxOpenOrders;
     clientExposure = new long[limits.clientCount()];
-    clientPositions = new long[limits.clientCount()][symbolCount];
-    openOrderMap = new HashMap<>();
+    this.symbolCount = symbolCount;
+    clientPositions = new long[limits.clientCount() * symbolCount];
+    orderTable = new OrderTable(maxOpenOrders);
   }
 
   /**
    * Applies the event to the risk state and writes the outcome to {@code event.result}. A
    * rejected event changes nothing else. The event can be reused as soon as this returns.
+   *
+   * <p>The sender must make sure that the client and symbol IDs of a new order are in range.
+   * They are not checked here: a symbol ID that is too large can change another client's
+   * position.
    *
    * @param event the event to process
    */
@@ -68,7 +80,7 @@ public final class RiskHandler
   {
     if (event.type == TYPE_NEW) {
       long curExposure = clientExposure[event.clientId];
-      long curPosition = clientPositions[event.clientId][event.symbolId];
+      long curPosition = clientPositions[positionIndex(event.clientId, event.symbolId)];
 
       // Reject orders where quantity is zero or negative.
       if (event.quantity <= 0) {
@@ -83,7 +95,7 @@ public final class RiskHandler
       }
 
       // Reject orders that reuse the ID of an open order.
-      if (openOrderMap.containsKey(event.orderId)) {
+      if (orderTable.hasOrder(event.orderId)) {
         event.result = RESULT_REJECT_DUPLICATE_ORDER;
         return;
       }
@@ -119,24 +131,30 @@ public final class RiskHandler
       }
       clientExposure[event.clientId] = newExposure;
 
-      openOrderMap.put(event.orderId, openOrder(event));
+      orderTable.putOrder(event);
       openOrderCount++;
     }
     else if (event.type == TYPE_CANCEL) {
-      OpenOrder openOrder = openOrderMap.remove(event.orderId);
-      if (openOrder == null) {
+      Order order = orderTable.getOrder(event.orderId);
+      if (order == null) {
+        event.result = RESULT_REJECT_UNKNOWN_ORDER;
+        return;
+      }
+      int clientId = order.clientId;
+      long remainingValue = order.remainingQuantity * order.price;
+
+      if (!orderTable.deleteOrder(event.orderId)) {
         event.result = RESULT_REJECT_UNKNOWN_ORDER;
         return;
       }
       openOrderCount--;
 
       // Deduct the remaining value of the open order.
-      long remainingValue = openOrder.remainingQuantity * openOrder.price;
-      clientExposure[openOrder.clientId] -= remainingValue;
+      clientExposure[clientId] -= remainingValue;
     }
     else if (event.type == TYPE_FILL) {
-      OpenOrder openOrder = openOrderMap.get(event.orderId);
-      if (openOrder == null) {
+      Order order = orderTable.getOrder(event.orderId);
+      if (order == null) {
         event.result = RESULT_REJECT_UNKNOWN_ORDER;
         return;
       }
@@ -146,34 +164,36 @@ public final class RiskHandler
         event.result = RESULT_REJECT_INVALID_QUANTITY;
         return;
       }
-      if (fillQuantity > openOrder.remainingQuantity) {
+      if (fillQuantity > order.remainingQuantity) {
         event.result = RESULT_REJECT_OVERFILL;
         return;
       }
 
-      boolean isPartialFill = fillQuantity < openOrder.remainingQuantity;
+      boolean isPartialFill = fillQuantity < order.remainingQuantity;
       if (isPartialFill) {
-        openOrder.remainingQuantity -= fillQuantity;
-      }
-      else {
-        openOrderMap.remove(event.orderId);
-        openOrderCount--;
+        order.remainingQuantity -= fillQuantity;
       }
 
-      long curExposure = clientExposure[openOrder.clientId];
-      long curPosition = clientPositions[openOrder.clientId][openOrder.symbolId];
+      long curExposure = clientExposure[order.clientId];
+      int positionIndex = positionIndex(order.clientId, order.symbolId);
+      long curPosition = clientPositions[positionIndex];
 
       long newPosition = 0;
-      if (openOrder.side == SIDE_BUY) {
+      if (order.side == SIDE_BUY) {
         newPosition = curPosition + fillQuantity;
       }
       else {
         newPosition = curPosition - fillQuantity;
       }
-      long newExposure = curExposure - (fillQuantity * openOrder.price);
+      long newExposure = curExposure - (fillQuantity * order.price);
 
-      clientPositions[openOrder.clientId][openOrder.symbolId] = newPosition;
-      clientExposure[openOrder.clientId] = newExposure;
+      clientPositions[positionIndex] = newPosition;
+      clientExposure[order.clientId] = newExposure;
+
+      if (!isPartialFill) {
+        orderTable.deleteOrder(event.orderId);
+        openOrderCount--;
+      }
     }
     else {
       event.result = RESULT_REJECT_UNKNOWN_EVENT_TYPE;
@@ -192,7 +212,7 @@ public final class RiskHandler
    */
   public long position(int clientId, int symbolId)
   {
-    return clientPositions[clientId][symbolId];
+    return clientPositions[positionIndex(clientId, symbolId)];
   }
 
   /**
@@ -207,39 +227,15 @@ public final class RiskHandler
   }
 
   /**
-   * Copies what must be remembered about an accepted order, because the event will be
-   * reused.
+   * Returns where a position is stored. Each client's positions are next to each other, in order of
+   * symbol ID.
    *
-   * @param event the new order
-   * @return the open order, with its whole quantity remaining
+   * @param clientId the client
+   * @param symbolId the symbol
+   * @return the index in {@link #clientPositions}
    */
-  protected OpenOrder openOrder(OrderEvent event)
+  private int positionIndex(int clientId, int symbolId)
   {
-    OpenOrder openOrder = new OpenOrder();
-    openOrder.orderId = event.orderId;
-    openOrder.clientId = event.clientId;
-    openOrder.symbolId = event.symbolId;
-    openOrder.side = event.side;
-    openOrder.remainingQuantity = event.quantity;
-    openOrder.price = event.price;
-
-    return openOrder;
-  }
-
-  /** An accepted order that has not been completely filled or cancelled. */
-  public static class OpenOrder
-  {
-    /** Identifies the order. */
-    public long orderId;
-    /** The client whose exposure the order reserves. */
-    public int clientId;
-    /** The symbol being bought or sold. */
-    public int symbolId;
-    /** {@link OrderEvent#SIDE_BUY} or {@link OrderEvent#SIDE_SELL}. */
-    public byte side;
-    /** Shares not filled yet. */
-    public long remainingQuantity;
-    /** The order's own price, at which its exposure was reserved and is released. */
-    public long price;
+    return clientId * symbolCount + symbolId;
   }
 }

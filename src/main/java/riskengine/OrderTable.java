@@ -81,6 +81,17 @@ public final class OrderTable
   }
 
   /**
+   * Determines if the table has an order for the given ID.
+   * 
+   * @param orderId The order ID.
+   * @return True if found.
+   */
+  public boolean hasOrder(long orderId)
+  {
+    return getOrder(orderId) != null;
+  }
+
+  /**
    * Deletes an order, and moves later orders back where needed so that searches still find them.
    *
    * @param orderId the ID of the order to delete

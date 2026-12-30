@@ -89,7 +89,6 @@
               <version>4.42</version>
               <file>${project.basedir}/config/eclipse-formatter.xml</file>
             </eclipse>
-            <trimTrailingWhitespace/>
             <endWithNewline/>
           </java>
         </configuration>
