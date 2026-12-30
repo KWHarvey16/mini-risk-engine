@@ -14,9 +14,10 @@ import java.util.function.ToLongFunction;
 
 /**
  * Measures every setup several times, each run in its own JVM, and prints a summary. Settings are
- * system properties that start with {@code bench.}; the defaults are in pom.xml. This code is for
- * setups C and D. Setups A and B create an object per message, so they are measured from the Git
- * tag {@code allocating-baseline}.
+ * system properties that start with {@code bench.}; the defaults are in pom.xml. This code
+ * measures setups C and D with the journal added. The four setups in the spec have no journal, and
+ * are measured from Git tags: A and B from {@code allocating-baseline}, C and D from
+ * {@code no-allocation-baseline}.
  */
 public final class BenchmarkSuite
 {
@@ -55,7 +56,7 @@ public final class BenchmarkSuite
     int runs = Integer.getInteger("bench.runs");
     String warmup = System.getProperty("bench.warmup");
     String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss"));
-    Path file = Path.of("results", "no-allocation_" + time + ".csv");
+    Path file = Path.of("results", "journal_" + time + ".csv");
     Files.createDirectories(file.getParent());
     Files.writeString(file, BenchmarkResult.CSV_HEADER + "\n");
 
@@ -123,14 +124,14 @@ public final class BenchmarkSuite
 
   /**
    * Runs {@link BenchmarkRun} in a new JVM and waits for it to finish. The JVM's pause log goes
-   * next to the results file.
+   * next to the results file, and so does its journal, which is deleted after the run.
    *
    * @param setup the setup's letter
    * @param run which repetition this is
    * @param warmup messages to discard before measuring
    * @param cpu processor name, to store with the result
    * @param file the file that the run adds its result to
-   * @throws IOException if the JVM cannot be started
+   * @throws IOException if the JVM cannot be started or its journal cannot be deleted
    * @throws InterruptedException if the suite is interrupted
    * @throws IllegalStateException if the run fails
    */
@@ -140,8 +141,9 @@ public final class BenchmarkSuite
     System.out.println("Setup " + setup + ", run " + run + ", warm-up " + warmup);
     String heap = System.getProperty(HEAP_PROPERTIES.get(setup));
     String name = file.getFileName().toString().replace(".csv", "");
-    Path pauseLog = file.resolveSibling(
-        name + "_" + setup + run + (warmup.equals("0") ? "_cold" : "") + ".log");
+    String runName = name + "_" + setup + run + (warmup.equals("0") ? "_cold" : "");
+    Path pauseLog = file.resolveSibling(runName + ".log");
+    Path journal = file.resolveSibling(runName + ".journal");
 
     List<String> command = new ArrayList<>();
     command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
@@ -150,8 +152,10 @@ public final class BenchmarkSuite
     command.addAll(PauseLog.flags(pauseLog));
     command.addAll(List.of("-Dbench.cpu=" + cpu, "-cp", System.getProperty("java.class.path"),
         BenchmarkRun.class.getName(), setup, String.valueOf(run), System.getProperty("bench.rate"),
-        warmup, System.getProperty("bench.messages"), file.toString(), pauseLog.toString()));
+        warmup, System.getProperty("bench.messages"), file.toString(), pauseLog.toString(),
+        journal.toString()));
     int exitCode = new ProcessBuilder(command).inheritIO().start().waitFor();
+    Files.deleteIfExists(journal);
     if (exitCode != 0) {
       throw new IllegalStateException(
           "setup " + setup + ", run " + run + " failed with exit code " + exitCode);

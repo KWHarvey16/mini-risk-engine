@@ -4,9 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD;
 
 import com.sun.management.ThreadMXBean;
+import java.io.IOException;
 import java.lang.management.ManagementFactory;
+import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Checks that the hot path allocates nothing, by asking the JVM how many bytes the test's thread
@@ -27,6 +30,10 @@ class AllocationTest
   /** Counts the bytes that each thread allocates. */
   private static final ThreadMXBean THREADS = (ThreadMXBean) ManagementFactory.getThreadMXBean();
 
+  /** Holds the journal. */
+  @TempDir
+  private Path directory;
+
   /** Creating the simulated orders allocates nothing. */
   @Test
   void orderFlowAllocatesNothing()
@@ -39,6 +46,20 @@ class AllocationTest
         flow.next(event);
       }
     });
+  }
+
+  /** Adding events to the journal allocates nothing. */
+  @Test
+  void journalAllocatesNothing() throws IOException
+  {
+    OrderEvent event = new OrderEvent();
+    try (Journal journal = newJournal()) {
+      assertAllocatesNothing(() -> {
+        for (int i = 0; i < MESSAGES; i++) {
+          journal.append(event);
+        }
+      });
+    }
   }
 
   /** Checking new orders, fills and cancels allocates nothing. */
@@ -75,10 +96,11 @@ class AllocationTest
 
   /** Publishing to the ring buffer allocates nothing on the sending thread. */
   @Test
-  void sendAllocatesNothing()
+  void sendAllocatesNothing() throws IOException
   {
     LatencyRecorder recorder = new LatencyRecorder(System::nanoTime, 0, Long.MAX_VALUE);
-    try (Pipeline pipeline = new Pipeline(new OrderFlow(1), newHandler(), recorder)) {
+    try (Journal journal = newJournal();
+        Pipeline pipeline = new Pipeline(new OrderFlow(1), journal, newHandler(), recorder)) {
       assertAllocatesNothing(() -> {
         for (int i = 0; i < MESSAGES; i++) {
           pipeline.send(i, System.nanoTime());
@@ -98,6 +120,12 @@ class AllocationTest
     }
 
     assertEquals(0, least, "bytes allocated for " + MESSAGES + " messages, in the best round");
+  }
+
+  /** Creates a journal with room for every round. */
+  private Journal newJournal() throws IOException
+  {
+    return new Journal(directory.resolve("journal"), (long) MESSAGES * ROUNDS);
   }
 
   /** Creates a handler that suits the order flow. */
