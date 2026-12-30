@@ -25,8 +25,8 @@ public final class BenchmarkRun
    * Runs the benchmark once and appends the result to a file.
    *
    * @param args setup, run number, rate, warm-up messages, measured messages, results file, pause
-   *        log
-   * @throws IOException if the result cannot be written
+   *        log, journal file to create
+   * @throws IOException if the journal cannot be created or the result cannot be written
    * @throws InterruptedException if the run is interrupted
    */
   public static void main(String[] args) throws IOException, InterruptedException
@@ -38,11 +38,13 @@ public final class BenchmarkRun
     long messages = Long.parseLong(args[4]);
     Path file = Path.of(args[5]);
     Path pauseLog = Path.of(args[6]);
+    Path journalFile = Path.of(args[7]);
 
     LatencyRecorder recorder = new LatencyRecorder(System::nanoTime, warmup, messages);
     RiskHandler riskHandler = new RiskHandler(OrderFlow.limits(), OrderFlow.SYMBOLS,
         OrderFlow.MAX_OPEN_ORDERS);
-    try (Pipeline pipeline = new Pipeline(new OrderFlow(SEED), riskHandler, recorder)) {
+    try (Journal journal = new Journal(journalFile, warmup + messages);
+        Pipeline pipeline = new Pipeline(new OrderFlow(SEED), journal, riskHandler, recorder)) {
       new Generator(rate, System::nanoTime, pipeline::send).run(warmup + messages);
       pipeline.awaitLast();
     }

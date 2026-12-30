@@ -9,9 +9,12 @@ import com.lmax.disruptor.util.DaemonThreadFactory;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * The ring buffer and its handlers: the risk handler, then the latency recorder. Each handler has
- * its own thread, which busy-spins while it waits. Only one thread may call {@link #send}. The
- * events are created with the ring buffer and reused, so sending a message allocates nothing.
+ * The ring buffer and its handlers: the journal, the risk handler, then the latency recorder. Each
+ * handler has its own thread, which busy-spins while it waits. The risk handler sees each message
+ * after the journal has handled it. If the journal cannot store one, for example because it is
+ * full, the message still continues, but {@link #awaitLast} reports that the run failed. Only one
+ * thread may call {@link #send}. The events are created with the ring buffer and reused, so sending
+ * a message allocates nothing.
  */
 public final class Pipeline implements AutoCloseable
 {
@@ -38,17 +41,20 @@ public final class Pipeline implements AutoCloseable
    * Creates the pipeline and starts its handler threads.
    *
    * @param flow decides what each message contains
+   * @param journal stores each message first; the caller closes it after closing the pipeline
    * @param riskHandler checks each message; from now on only its handler thread may use it
    * @param recorder records each result
    */
-  public Pipeline(OrderFlow flow, RiskHandler riskHandler, LatencyRecorder recorder)
+  public Pipeline(OrderFlow flow, Journal journal, RiskHandler riskHandler,
+      LatencyRecorder recorder)
   {
     this.flow = flow;
     this.recorder = recorder;
     disruptor = new Disruptor<>(OrderEvent::new, RING_SIZE, DaemonThreadFactory.INSTANCE,
         ProducerType.SINGLE, new BusySpinWaitStrategy());
     disruptor.setDefaultExceptionHandler(new FailureKeeper());
-    disruptor.handleEventsWith((event, sequence, endOfBatch) -> riskHandler.onEvent(event))
+    disruptor.handleEventsWith(journal)
+        .then((event, sequence, endOfBatch) -> riskHandler.onEvent(event))
         .then(recorder);
     ringBuffer = disruptor.start();
   }
