@@ -42,6 +42,7 @@ class LatencyRecorderTest
     assertTrue(recorder.awaitLast(0));
     assertEquals(1, recorder.histogram().getTotalCount());
     assertEquals(500, recorder.histogram().getMaxValue());
+    assertEquals(2_000_000, recorder.measuredFrom());
     assertEquals(1, recorder.accepted());
     assertEquals(0, recorder.rejected());
   }

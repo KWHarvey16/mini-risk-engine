@@ -16,6 +16,7 @@ import java.util.List;
  * @param p99 latency that 99% of messages did not exceed
  * @param p999 latency that 99.9% of messages did not exceed
  * @param max highest latency
+ * @param maxPause longest time the JVM stopped every thread while measuring
  * @param collections garbage collections since the JVM started, by collector
  * @param cpu processor name
  * @param os operating system
@@ -23,13 +24,13 @@ import java.util.List;
  * @param flags JVM flags
  */
 public record BenchmarkResult(String setup, int run, long rate, long warmup, long messages,
-    long accepted, long rejected, long p50, long p99, long p999, long max, String collections,
-    String cpu, String os, String jdk, String flags)
+    long accepted, long rejected, long p50, long p99, long p999, long max, long maxPause,
+    String collections, String cpu, String os, String jdk, String flags)
 {
 
   /** The first line of the CSV file. */
   public static final String CSV_HEADER = "setup,run,rate,warmup,messages,accepted,rejected,"
-      + "p50_ns,p99_ns,p99.9_ns,max_ns,collections,cpu,os,jdk,flags";
+      + "p50_ns,p99_ns,p99.9_ns,max_ns,max_pause_ns,collections,cpu,os,jdk,flags";
 
   /**
    * Formats the result as a line of the CSV file.
@@ -39,7 +40,7 @@ public record BenchmarkResult(String setup, int run, long rate, long warmup, lon
   public String toCsv()
   {
     List<Object> values = List.of(setup, run, rate, warmup, messages, accepted, rejected, p50, p99,
-        p999, max, clean(collections), clean(cpu), clean(os), clean(jdk), clean(flags));
+        p999, max, maxPause, clean(collections), clean(cpu), clean(os), clean(jdk), clean(flags));
     return String.join(",", values.stream().map(String::valueOf).toList());
   }
 
@@ -55,7 +56,7 @@ public record BenchmarkResult(String setup, int run, long rate, long warmup, lon
     return new BenchmarkResult(v[0], Integer.parseInt(v[1]), Long.parseLong(v[2]),
         Long.parseLong(v[3]), Long.parseLong(v[4]), Long.parseLong(v[5]), Long.parseLong(v[6]),
         Long.parseLong(v[7]), Long.parseLong(v[8]), Long.parseLong(v[9]), Long.parseLong(v[10]),
-        v[11], v[12], v[13], v[14], v[15]);
+        Long.parseLong(v[11]), v[12], v[13], v[14], v[15], v[16]);
   }
 
   /**

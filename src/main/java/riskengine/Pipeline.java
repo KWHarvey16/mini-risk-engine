@@ -20,12 +20,16 @@ public final class Pipeline implements AutoCloseable
 
   /** Runs the handlers. */
   private final Disruptor<EventSlot> disruptor;
+
   /** Where messages are published. */
   private final RingBuffer<EventSlot> ringBuffer;
+
   /** Decides what each message contains. */
   private final OrderFlow flow;
+
   /** The last handler. */
   private final LatencyRecorder recorder;
+
   /** The first exception thrown by a handler, or null. */
   private final AtomicReference<Throwable> failure = new AtomicReference<>();
 

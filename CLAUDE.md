@@ -48,6 +48,8 @@ A learning project in low-latency Java. Read private/SPEC.md (not in Git) before
   belong to milestone 3.
 - `OrderFlow` allocates nothing, so that garbage comes only from the code being measured.
 - Every run has its own JVM, and the setups alternate.
+- Each JVM logs its pauses next to the results file. A max latency far above `max_pause_ns` came
+  from outside the JVM.
 
 ## Decisions the tests rely on
 

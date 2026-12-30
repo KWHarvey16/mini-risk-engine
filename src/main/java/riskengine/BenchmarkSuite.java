@@ -68,7 +68,8 @@ public final class BenchmarkSuite
 
   /**
    * Formats the results as a Markdown table in microseconds, with one row for each setup and
-   * warm-up. Percentiles are the median over the runs, and max is the highest of all runs.
+   * warm-up. Percentiles are the median over the runs. Max latency and max pause are the highest of
+   * all runs, and may come from different runs.
    *
    * @param results the results of every run
    * @return the table
@@ -82,13 +83,16 @@ public final class BenchmarkSuite
     }
 
     StringBuilder table = new StringBuilder();
-    table.append("| Setup | Runs | p50 (us) | p99 (us) | p99.9 (us) | max (us) |\n");
-    table.append("| --- | --- | --- | --- | --- | --- |\n");
+    table.append(
+        "| Setup | Runs | p50 (us) | p99 (us) | p99.9 (us) | max (us) | max pause (us) |\n");
+    table.append("| --- | --- | --- | --- | --- | --- | --- |\n");
     groups.forEach((name, group) -> {
       long max = group.stream().mapToLong(BenchmarkResult::max).max().orElseThrow();
-      table.append(String.format("| %s | %d | %.1f | %.1f | %.1f | %.1f |%n", name, group.size(),
-          median(group, BenchmarkResult::p50) / 1e3, median(group, BenchmarkResult::p99) / 1e3,
-          median(group, BenchmarkResult::p999) / 1e3, max / 1e3));
+      long maxPause = group.stream().mapToLong(BenchmarkResult::maxPause).max().orElseThrow();
+      table.append(
+          String.format("| %s | %d | %.1f | %.1f | %.1f | %.1f | %.1f |%n", name, group.size(),
+              median(group, BenchmarkResult::p50) / 1e3, median(group, BenchmarkResult::p99) / 1e3,
+              median(group, BenchmarkResult::p999) / 1e3, max / 1e3, maxPause / 1e3));
     });
     return table.toString();
   }
@@ -107,7 +111,8 @@ public final class BenchmarkSuite
   }
 
   /**
-   * Runs {@link BenchmarkRun} in a new JVM and waits for it to finish.
+   * Runs {@link BenchmarkRun} in a new JVM and waits for it to finish. The JVM's pause log goes
+   * next to the results file.
    *
    * @param setup the setup's letter
    * @param run which repetition this is
@@ -123,11 +128,18 @@ public final class BenchmarkSuite
   {
     System.out.println("Setup " + setup + ", run " + run + ", warm-up " + warmup);
     String heap = System.getProperty("bench.heap");
-    List<String> command = List.of(Path.of(System.getProperty("java.home"), "bin", "java")
-        .toString(), COLLECTOR_FLAGS.get(setup), "-Xms" + heap, "-Xmx" + heap,
-        "-XX:+AlwaysPreTouch", "-Dbench.cpu=" + cpu, "-cp", System.getProperty("java.class.path"),
+    String name = file.getFileName().toString().replace(".csv", "");
+    Path pauseLog = file.resolveSibling(
+        name + "_" + setup + run + (warmup.equals("0") ? "_cold" : "") + ".log");
+
+    List<String> command = new ArrayList<>();
+    command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+    command.addAll(List.of(COLLECTOR_FLAGS.get(setup), "-Xms" + heap, "-Xmx" + heap,
+        "-XX:+AlwaysPreTouch"));
+    command.addAll(PauseLog.flags(pauseLog));
+    command.addAll(List.of("-Dbench.cpu=" + cpu, "-cp", System.getProperty("java.class.path"),
         BenchmarkRun.class.getName(), setup, String.valueOf(run), System.getProperty("bench.rate"),
-        warmup, System.getProperty("bench.messages"), file.toString());
+        warmup, System.getProperty("bench.messages"), file.toString(), pauseLog.toString()));
     int exitCode = new ProcessBuilder(command).inheritIO().start().waitFor();
     if (exitCode != 0) {
       throw new IllegalStateException("the run failed with exit code " + exitCode);

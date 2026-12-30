@@ -18,16 +18,25 @@ public final class LatencyRecorder implements EventHandler<EventSlot>
 
   /** Latencies in nanoseconds, accurate to three significant digits. */
   private final Histogram histogram = new Histogram(MAX_LATENCY_NANOS, 3);
+
   /** Opened when the last message has been recorded. */
   private final CountDownLatch done = new CountDownLatch(1);
+
   /** The current time in nanoseconds, on the same clock as the generator. */
   private final LongSupplier clock;
+
   /** How many messages at the start are not part of the result. */
   private final long warmupMessages;
+
   /** Sequence of the last message. */
   private final long lastSequence;
+
+  /** When the first message after the warm-up was due. */
+  private long measuredFrom;
+
   /** Messages accepted since the warm-up. */
   private long accepted;
+
   /** Messages rejected since the warm-up. */
   private long rejected;
 
@@ -52,6 +61,7 @@ public final class LatencyRecorder implements EventHandler<EventSlot>
     if (event.sequence == warmupMessages) {
       // Everything so far was recorded only to warm up this code.
       histogram.reset();
+      measuredFrom = event.intendedTime;
       accepted = 0;
       rejected = 0;
     }
@@ -89,6 +99,16 @@ public final class LatencyRecorder implements EventHandler<EventSlot>
   public Histogram histogram()
   {
     return histogram;
+  }
+
+  /**
+   * Returns when the measured part of the run started.
+   *
+   * @return when the first message after the warm-up was due, on the generator's clock
+   */
+  public long measuredFrom()
+  {
+    return measuredFrom;
   }
 
   /**

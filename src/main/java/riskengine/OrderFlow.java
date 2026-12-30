@@ -21,6 +21,7 @@ public final class OrderFlow
 
   /** The source of every random choice. */
   private final SplittableRandom random;
+
   /** IDs of the open orders, in no particular order. */
   private final long[] orderIds = new long[MAX_OPEN_ORDERS];
   /** Client of each open order. */
@@ -33,6 +34,7 @@ public final class OrderFlow
   private final long[] remaining = new long[MAX_OPEN_ORDERS];
   /** Price of each open order. */
   private final long[] prices = new long[MAX_OPEN_ORDERS];
+
   /** How many orders are open; they use the first entries of the arrays. */
   private int openCount;
   /** The ID given to the latest new order. */

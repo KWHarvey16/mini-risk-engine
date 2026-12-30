@@ -24,7 +24,8 @@ public final class BenchmarkRun
   /**
    * Runs the benchmark once and appends the result to a file.
    *
-   * @param args setup, run number, rate, warm-up messages, measured messages, results file
+   * @param args setup, run number, rate, warm-up messages, measured messages, results file, pause
+   *        log
    * @throws IOException if the result cannot be written
    * @throws InterruptedException if the run is interrupted
    */
@@ -36,6 +37,7 @@ public final class BenchmarkRun
     long warmup = Long.parseLong(args[3]);
     long messages = Long.parseLong(args[4]);
     Path file = Path.of(args[5]);
+    Path pauseLog = Path.of(args[6]);
 
     LatencyRecorder recorder = new LatencyRecorder(System::nanoTime, warmup, messages);
     RiskHandler riskHandler = new RiskHandler(OrderFlow.limits(), OrderFlow.SYMBOLS,
@@ -45,11 +47,12 @@ public final class BenchmarkRun
       pipeline.awaitLast();
     }
 
+    long maxPause = PauseLog.longestPause(pauseLog, recorder.measuredFrom(), System.nanoTime());
     Histogram latency = recorder.histogram();
     BenchmarkResult result = new BenchmarkResult(setup, run, rate, warmup, messages,
         recorder.accepted(), recorder.rejected(), latency.getValueAtPercentile(50),
         latency.getValueAtPercentile(99), latency.getValueAtPercentile(99.9),
-        latency.getMaxValue(), collections(), System.getProperty("bench.cpu", "unknown"),
+        latency.getMaxValue(), maxPause, collections(), System.getProperty("bench.cpu", "unknown"),
         System.getProperty("os.name") + " " + System.getProperty("os.version"),
         System.getProperty("java.vm.name") + " " + System.getProperty("java.runtime.version"),
         flags());

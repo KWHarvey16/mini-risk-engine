@@ -20,7 +20,7 @@ class BenchmarkResultTest
     assertEquals(BenchmarkResult.CSV_HEADER.split(",").length, result.toCsv().split(",").length);
   }
 
-  /** The summary has the median of the percentiles, the highest max, and separate cold runs. */
+  /** The summary has median percentiles, the highest maximums, and separate cold runs. */
   @Test
   void summaryUsesTheMedianAndTheHighestMax()
   {
@@ -28,15 +28,15 @@ class BenchmarkResultTest
         result("A", 1_000, 1_000, 5_000), result("A", 1_000, 2_000, 7_000),
         result("A", 0, 8_000, 8_000)));
 
-    assertTrue(summary.contains("| A | 3 | 2.0 | 2.0 | 2.0 | 9.0 |"), summary);
-    assertTrue(summary.contains("| A, no warm-up | 1 | 8.0 | 8.0 | 8.0 | 8.0 |"), summary);
+    assertTrue(summary.contains("| A | 3 | 2.0 | 2.0 | 2.0 | 9.0 | 0.9 |"), summary);
+    assertTrue(summary.contains("| A, no warm-up | 1 | 8.0 | 8.0 | 8.0 | 8.0 | 0.8 |"), summary);
   }
 
   /** Creates a result whose percentiles are all the same. */
   private static BenchmarkResult result(String setup, long warmup, long percentile, long max)
   {
     return new BenchmarkResult(setup, 1, 100_000, warmup, 10, 9, 1, percentile, percentile,
-        percentile, max, "G1 Young Generation=2", "Some CPU", "Some OS 1", "Some JVM 25",
+        percentile, max, max / 10, "G1 Young Generation=2", "Some CPU", "Some OS 1", "Some JVM 25",
         "-Xms1g -Xmx1g");
   }
 }
