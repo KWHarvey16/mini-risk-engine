@@ -50,12 +50,11 @@ class LatencyRecorderTest
   /** Gives the recorder a message that was due and finished at the given times. */
   private void finish(LatencyRecorder recorder, long sequence, long due, long finished, byte result)
   {
-    EventSlot slot = new EventSlot();
-    slot.event = new OrderEvent();
-    slot.event.sequence = sequence;
-    slot.event.intendedTime = due;
-    slot.event.result = result;
+    OrderEvent event = new OrderEvent();
+    event.sequence = sequence;
+    event.intendedTime = due;
+    event.result = result;
     now = finished;
-    recorder.onEvent(slot, sequence, true);
+    recorder.onEvent(event, sequence, true);
   }
 }

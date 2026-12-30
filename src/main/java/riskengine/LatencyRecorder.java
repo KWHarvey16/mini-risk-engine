@@ -10,7 +10,7 @@ import org.HdrHistogram.Histogram;
  * The last handler: records how long after its intended time each message was finished. Only the
  * handler's own thread may touch the results until {@link #awaitLast} has returned true.
  */
-public final class LatencyRecorder implements EventHandler<EventSlot>
+public final class LatencyRecorder implements EventHandler<OrderEvent>
 {
 
   /** The longest latency that can be recorded: one hour. */
@@ -55,9 +55,8 @@ public final class LatencyRecorder implements EventHandler<EventSlot>
   }
 
   @Override
-  public void onEvent(EventSlot slot, long ringSequence, boolean endOfBatch)
+  public void onEvent(OrderEvent event, long ringSequence, boolean endOfBatch)
   {
-    OrderEvent event = slot.event;
     if (event.sequence == warmupMessages) {
       // Everything so far was recorded only to warm up this code.
       histogram.reset();

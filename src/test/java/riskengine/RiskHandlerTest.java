@@ -606,6 +606,26 @@ class RiskHandlerTest
     send(RESULT_ACCEPT, cancel(open));
   }
 
+  /** Every {@code long} is an ordinary order ID, including zero and negative numbers. */
+  @Test
+  void anyOrderIdCanBeUsed()
+  {
+    long[] orderIds = { 0, -1, Long.MIN_VALUE, Long.MAX_VALUE };
+    for (long orderId : orderIds) {
+      OrderEvent order = order(0, 0, SIDE_BUY, 100, PRICE);
+      order.orderId = orderId;
+
+      send(RESULT_REJECT_UNKNOWN_ORDER, cancel(order));
+      send(RESULT_ACCEPT, order);
+      send(RESULT_REJECT_DUPLICATE_ORDER, order);
+      send(RESULT_ACCEPT, fill(order, 40, PRICE));
+      assertEquals(60 * PRICE, handler.exposure(0));
+      send(RESULT_ACCEPT, cancel(order));
+      send(RESULT_REJECT_UNKNOWN_ORDER, cancel(order));
+      assertEquals(0, handler.exposure(0));
+    }
+  }
+
   /** Rules for when the maximum number of orders is open. */
   @Nested
   class FullOrderTable

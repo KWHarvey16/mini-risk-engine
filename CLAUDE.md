@@ -6,7 +6,7 @@ A learning project in low-latency Java. Read private/SPEC.md (not in Git) before
 
 ## Scope
 
-- Work on one milestone at a time. Current: **milestone 2**. Do not start the next one
+- Work on one milestone at a time. Current: **milestone 3**. Do not start the next one
   or add its dependencies until told to.
 - Write everything from general knowledge. Never use any employer's code, message
   formats or internal design details.
@@ -44,8 +44,12 @@ A learning project in low-latency Java. Read private/SPEC.md (not in Git) before
 
 - Latency runs from a message's intended time to when the recorder handles it. The schedule never
   moves when the generator falls behind.
-- The baseline creates a new `OrderEvent` for each message. Preallocated events and primitive state
-  belong to milestone 3.
+- Runs A and B create a new `OrderEvent` for each message. Measure them from the Git tag
+  `allocating-baseline`, with the same `bench.rate`, `bench.warmup` and `bench.messages` as C and D.
+- Runs C and D use the current code: the ring buffer's events are preallocated and reused, and
+  nothing on the hot path may allocate. `AllocationTest` checks this in the unit tests.
+- Run D's heap (`bench.epsilonHeap`) must stay too small for one object per message. Otherwise D
+  could finish even though the hot path allocates.
 - `OrderFlow` allocates nothing, so that garbage comes only from the code being measured.
 - Every run has its own JVM, and the setups alternate.
 - Each JVM logs its pauses next to the results file. A max latency far above `max_pause_ns` came

@@ -10,7 +10,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The ring buffer and its handlers: the risk handler, then the latency recorder. Each handler has
- * its own thread, which busy-spins while it waits. Only one thread may call {@link #send}.
+ * its own thread, which busy-spins while it waits. Only one thread may call {@link #send}. The
+ * events are created with the ring buffer and reused, so sending a message allocates nothing.
  */
 public final class Pipeline implements AutoCloseable
 {
@@ -19,10 +20,10 @@ public final class Pipeline implements AutoCloseable
   private static final int RING_SIZE = 16_384;
 
   /** Runs the handlers. */
-  private final Disruptor<EventSlot> disruptor;
+  private final Disruptor<OrderEvent> disruptor;
 
   /** Where messages are published. */
-  private final RingBuffer<EventSlot> ringBuffer;
+  private final RingBuffer<OrderEvent> ringBuffer;
 
   /** Decides what each message contains. */
   private final OrderFlow flow;
@@ -44,10 +45,10 @@ public final class Pipeline implements AutoCloseable
   {
     this.flow = flow;
     this.recorder = recorder;
-    disruptor = new Disruptor<>(EventSlot::new, RING_SIZE, DaemonThreadFactory.INSTANCE,
+    disruptor = new Disruptor<>(OrderEvent::new, RING_SIZE, DaemonThreadFactory.INSTANCE,
         ProducerType.SINGLE, new BusySpinWaitStrategy());
     disruptor.setDefaultExceptionHandler(new FailureKeeper());
-    disruptor.handleEventsWith((slot, sequence, endOfBatch) -> riskHandler.onEvent(slot.event))
+    disruptor.handleEventsWith((event, sequence, endOfBatch) -> riskHandler.onEvent(event))
         .then(recorder);
     ringBuffer = disruptor.start();
   }
@@ -60,13 +61,12 @@ public final class Pipeline implements AutoCloseable
    */
   public void send(long sequence, long intendedTime)
   {
-    OrderEvent event = new OrderEvent();
+    long slot = ringBuffer.next();
+    OrderEvent event = ringBuffer.get(slot);
     event.sequence = sequence;
     event.intendedTime = intendedTime;
+    event.result = OrderEvent.RESULT_NONE; // Clears the result of the slot's last message.
     flow.next(event);
-
-    long slot = ringBuffer.next();
-    ringBuffer.get(slot).event = event;
     ringBuffer.publish(slot);
   }
 
@@ -95,11 +95,11 @@ public final class Pipeline implements AutoCloseable
   }
 
   /** Keeps the first exception from a handler, so that a run with a failure gives no result. */
-  private final class FailureKeeper implements ExceptionHandler<EventSlot>
+  private final class FailureKeeper implements ExceptionHandler<OrderEvent>
   {
 
     @Override
-    public void handleEventException(Throwable exception, long sequence, EventSlot slot)
+    public void handleEventException(Throwable exception, long sequence, OrderEvent event)
     {
       failure.compareAndSet(null, exception);
     }

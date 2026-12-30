@@ -14,17 +14,28 @@ import java.util.function.ToLongFunction;
 
 /**
  * Measures every setup several times, each run in its own JVM, and prints a summary. Settings are
- * system properties that start with {@code bench.}; the defaults are in pom.xml.
+ * system properties that start with {@code bench.}; the defaults are in pom.xml. This code is for
+ * setups C and D. Setups A and B create an object per message, so they are measured from the Git
+ * tag {@code allocating-baseline}.
  */
 public final class BenchmarkSuite
 {
 
-  /** The flag that selects each setup's garbage collector, by the setup's letter in the spec. */
-  private static final Map<String, String> COLLECTOR_FLAGS = new LinkedHashMap<>();
+  /** The flags that select each setup's garbage collector, by the setup's letter in the spec. */
+  private static final Map<String, List<String>> COLLECTOR_FLAGS = new LinkedHashMap<>();
+
+  /**
+   * The property that sets each setup's heap size. Epsilon's heap is small, so that even one small
+   * object per message fills it.
+   */
+  private static final Map<String, String> HEAP_PROPERTIES = Map.of("C", "bench.heap", "D",
+      "bench.epsilonHeap");
 
   static {
-    COLLECTOR_FLAGS.put("A", "-XX:+UseG1GC");
-    COLLECTOR_FLAGS.put("B", "-XX:+UseZGC");
+    COLLECTOR_FLAGS.put("C", List.of("-XX:+UseG1GC"));
+    // Epsilon never frees memory. If the hot path allocates, the JVM stops as soon as it runs out.
+    COLLECTOR_FLAGS.put("D", List.of("-XX:+UnlockExperimentalVMOptions", "-XX:+UseEpsilonGC",
+        "-XX:+ExitOnOutOfMemoryError"));
   }
 
   /** Not used: this class has only static methods. */
@@ -44,7 +55,7 @@ public final class BenchmarkSuite
     int runs = Integer.getInteger("bench.runs");
     String warmup = System.getProperty("bench.warmup");
     String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss"));
-    Path file = Path.of("results", "baseline_" + time + ".csv");
+    Path file = Path.of("results", "no-allocation_" + time + ".csv");
     Files.createDirectories(file.getParent());
     Files.writeString(file, BenchmarkResult.CSV_HEADER + "\n");
 
@@ -127,22 +138,23 @@ public final class BenchmarkSuite
       throws IOException, InterruptedException
   {
     System.out.println("Setup " + setup + ", run " + run + ", warm-up " + warmup);
-    String heap = System.getProperty("bench.heap");
+    String heap = System.getProperty(HEAP_PROPERTIES.get(setup));
     String name = file.getFileName().toString().replace(".csv", "");
     Path pauseLog = file.resolveSibling(
         name + "_" + setup + run + (warmup.equals("0") ? "_cold" : "") + ".log");
 
     List<String> command = new ArrayList<>();
     command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
-    command.addAll(List.of(COLLECTOR_FLAGS.get(setup), "-Xms" + heap, "-Xmx" + heap,
-        "-XX:+AlwaysPreTouch"));
+    command.addAll(COLLECTOR_FLAGS.get(setup));
+    command.addAll(List.of("-Xms" + heap, "-Xmx" + heap, "-XX:+AlwaysPreTouch"));
     command.addAll(PauseLog.flags(pauseLog));
     command.addAll(List.of("-Dbench.cpu=" + cpu, "-cp", System.getProperty("java.class.path"),
         BenchmarkRun.class.getName(), setup, String.valueOf(run), System.getProperty("bench.rate"),
         warmup, System.getProperty("bench.messages"), file.toString(), pauseLog.toString()));
     int exitCode = new ProcessBuilder(command).inheritIO().start().waitFor();
     if (exitCode != 0) {
-      throw new IllegalStateException("the run failed with exit code " + exitCode);
+      throw new IllegalStateException(
+          "setup " + setup + ", run " + run + " failed with exit code " + exitCode);
     }
   }
 

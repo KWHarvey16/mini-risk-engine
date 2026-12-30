@@ -19,9 +19,11 @@
     <!-- Benchmark settings. Change one with, for example, "-Dbench.rate=200000". -->
     <bench.rate>100000</bench.rate>
     <bench.warmup>1000000</bench.warmup>
-    <bench.messages>3000000</bench.messages>
+    <bench.messages>10000000</bench.messages>
     <bench.runs>5</bench.runs>
     <bench.heap>256m</bench.heap>
+    <!-- Run D's heap: about 6 bytes per message, so any object per message fills it. -->
+    <bench.epsilonHeap>64m</bench.epsilonHeap>
   </properties>
 
   <dependencies>
@@ -70,6 +72,7 @@
             <argument>-Dbench.messages=${bench.messages}</argument>
             <argument>-Dbench.runs=${bench.runs}</argument>
             <argument>-Dbench.heap=${bench.heap}</argument>
+            <argument>-Dbench.epsilonHeap=${bench.epsilonHeap}</argument>
             <argument>riskengine.BenchmarkSuite</argument>
           </arguments>
         </configuration>
