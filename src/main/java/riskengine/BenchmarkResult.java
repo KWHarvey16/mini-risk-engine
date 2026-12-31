@@ -10,7 +10,7 @@ import java.util.List;
  * @param rate messages per second
  * @param waitMode what the handler threads did while they waited, such as busy-spin
  * @param cpus the threads' CPUs, or none if they were not pinned
- * @param journalDir the folder that held the journal
+ * @param journalDir the folder that held the journal, or none if there was no journal
  * @param warmup messages discarded before measuring; 0 means no warm-up
  * @param messages messages measured
  * @param accepted measured messages that were accepted

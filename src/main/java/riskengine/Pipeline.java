@@ -1,5 +1,6 @@
 package riskengine;
 
+import com.lmax.disruptor.EventHandler;
 import com.lmax.disruptor.ExceptionHandler;
 import com.lmax.disruptor.RingBuffer;
 import com.lmax.disruptor.dsl.Disruptor;
@@ -18,6 +19,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * If the journal cannot store one, for example because it is full, the message still continues, but
  * {@link #awaitLast} reports that the run failed. Only one thread may call {@link #send}. The
  * events are created with the ring buffer and reused, so sending a message allocates nothing.
+ * The journal can be left out, to measure what it costs.
  */
 public final class Pipeline implements AutoCloseable
 {
@@ -59,7 +61,8 @@ public final class Pipeline implements AutoCloseable
    * pins the thread that sends the messages.
    *
    * @param flow decides what each message contains
-   * @param journal stores each message first; the caller closes it after closing the pipeline
+   * @param journal stores each message first; the caller closes it after closing the pipeline.
+   *        May be null, to leave out the journal and its thread
    * @param riskHandler checks each message; from now on only its handler thread may use it
    * @param recorder records each result
    * @param waitMode what the handler threads do while they wait
@@ -72,16 +75,24 @@ public final class Pipeline implements AutoCloseable
     this.flow = flow;
     this.recorder = recorder;
     // The Disruptor asks for the threads in the order that the handlers are added below.
-    Iterator<HandlerThread> threads = List.of(new HandlerThread("journal", cpus.journal()),
-        new HandlerThread("risk", cpus.risk()), new HandlerThread("recorder", cpus.recorder()))
-        .iterator();
+    List<HandlerThread> handlerThreads = new ArrayList<>();
+    if (journal != null) {
+      handlerThreads.add(new HandlerThread("journal", cpus.journal()));
+    }
+    handlerThreads.add(new HandlerThread("risk", cpus.risk()));
+    handlerThreads.add(new HandlerThread("recorder", cpus.recorder()));
+    Iterator<HandlerThread> threads = handlerThreads.iterator();
     List<CompletableFuture<Void>> pinned = new ArrayList<>();
     disruptor = new Disruptor<>(OrderEvent::new, RING_SIZE,
         task -> threads.next().create(task, pinned), ProducerType.SINGLE, waitMode.newStrategy());
     disruptor.setDefaultExceptionHandler(new FailureKeeper());
-    disruptor.handleEventsWith(journal)
-        .then((event, sequence, endOfBatch) -> riskHandler.onEvent(event))
-        .then(recorder);
+    EventHandler<OrderEvent> risk = (event, sequence, endOfBatch) -> riskHandler.onEvent(event);
+    if (journal != null) {
+      disruptor.handleEventsWith(journal).then(risk).then(recorder);
+    }
+    else {
+      disruptor.handleEventsWith(risk).then(recorder);
+    }
     ringBuffer = disruptor.start();
     try {
       pinned.forEach(CompletableFuture::join);

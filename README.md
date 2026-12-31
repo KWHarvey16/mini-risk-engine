@@ -111,13 +111,14 @@ Find the highest rate that it can keep up with:
 mvn compile exec:exec "-Dbench.rate=100000,200000,500000,1000000,2000000,5000000"
 ```
 
-Compare a journal on disk with one in memory (Linux only):
+Compare no journal, a journal on disk and a journal in memory (Linux only):
 
 ```
-mvn compile exec:exec "-Dbench.journalDir=results,/dev/shm"
+mvn compile exec:exec "-Dbench.journalDir=none,results,/dev/shm"
 ```
 
-Linux keeps `/dev/shm` in memory, so this shows how much of the latency comes from the disk. With
+`none` leaves out the journal and its thread, which shows what the journal costs. Linux keeps
+`/dev/shm` in memory, which shows how much of the cost comes from the disk. With
 the default settings, the journal needs about 700 MB there. It is deleted after each run. A journal
 in memory does not survive a restart, so this is for finding causes, not for real use.
 

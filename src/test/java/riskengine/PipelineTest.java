@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Tests the ring buffer and its handlers together, without the generator. */
 @Timeout(value = 30, threadMode = SEPARATE_THREAD)
@@ -48,6 +49,29 @@ class PipelineTest
       pipeline.awaitLast();
     }
 
+    assertSameResultsAsASingleThread(recorder);
+    assertEquals(WARMUP + MEASURED, Journal.replay(file, ignored -> {
+    }), "events in the journal");
+  }
+
+  /** Leaving out the journal does not change the results. */
+  @Test
+  void givesTheSameResultsWithoutAJournal() throws InterruptedException
+  {
+    LatencyRecorder recorder = new LatencyRecorder(System::nanoTime, WARMUP, MEASURED);
+    try (Pipeline pipeline = new Pipeline(new OrderFlow(1), null, newHandler(), recorder)) {
+      for (int i = 0; i < WARMUP + MEASURED; i++) {
+        pipeline.send(i, System.nanoTime());
+      }
+      pipeline.awaitLast();
+    }
+
+    assertSameResultsAsASingleThread(recorder);
+  }
+
+  /** Checks the recorder's results against the same messages handled on this thread. */
+  private static void assertSameResultsAsASingleThread(LatencyRecorder recorder)
+  {
     OrderFlow flow = new OrderFlow(1);
     RiskHandler handler = newHandler();
     OrderEvent event = new OrderEvent();
@@ -63,8 +87,6 @@ class PipelineTest
     assertEquals(MEASURED - accepted, recorder.rejected());
     assertEquals(MEASURED, recorder.histogram().getTotalCount());
     assertTrue(recorder.histogram().getMaxValue() > 0);
-    assertEquals(WARMUP + MEASURED, Journal.replay(file, ignored -> {
-    }), "events in the journal");
   }
 
   /** An exception in a handler is reported instead of giving a result or hanging. */
@@ -102,8 +124,9 @@ class PipelineTest
   }
 
   /** The recorder's thread, the last to start, runs on the last CPU in the layout. */
-  @Test
-  void pinsTheHandlerThreads() throws IOException, InterruptedException
+  @ParameterizedTest(name = "with a journal: {0}")
+  @ValueSource(booleans = { true, false })
+  void pinsTheHandlerThreads(boolean withJournal) throws IOException, InterruptedException
   {
     assumeTrue(CpuPinningTest.isSupported() && Runtime.getRuntime().availableProcessors() >= 4);
     AtomicInteger cpu = new AtomicInteger(-1);
@@ -113,7 +136,7 @@ class PipelineTest
       thread.set(Thread.currentThread().getName());
       return System.nanoTime();
     }, 0, 1);
-    try (Journal journal = new Journal(directory.resolve("journal"), 1);
+    try (Journal journal = withJournal ? new Journal(directory.resolve("journal"), 1) : null;
         Pipeline pipeline = new Pipeline(new OrderFlow(1), journal, newHandler(), recorder,
             WaitMode.BLOCKING, new CpuLayout(0, 1, 2, 3))) {
       pipeline.send(0, System.nanoTime());

@@ -48,7 +48,7 @@ A learning project in low-latency Java. Read private/SPEC.md (not in Git) before
   `allocating-baseline`, with the same `bench.rate`, `bench.warmup` and `bench.messages` as C and D.
 - Runs C and D for the spec's table have no journal either. Measure them from the Git tag
   `no-allocation-baseline`. The current code measures C and D with the journal added, in files that
-  start with `journal_`.
+  start with `journal_`. With `bench.journalDir=none` it leaves the journal out.
 - The ring buffer's events are preallocated and reused, and nothing on the hot path may allocate.
   `AllocationTest` checks this in the unit tests.
 - Run D's heap (`bench.epsilonHeap`) must stay too small for one object per message. Otherwise D

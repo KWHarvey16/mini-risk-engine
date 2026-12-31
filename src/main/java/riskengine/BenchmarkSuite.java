@@ -18,9 +18,9 @@ import java.util.function.ToLongFunction;
  * mode, CPUs and journal folder can each be a list separated by commas, and every combination is
  * measured.
  *
- * <p>This code measures setups C and D with the journal added. The four setups in the spec have no
- * journal, and are measured from Git tags: A and B from {@code allocating-baseline}, C and D from
- * {@code no-allocation-baseline}.
+ * <p>This code measures setups C and D with the journal added, unless its folder is "none". The
+ * four setups in the spec have no journal, and are measured from Git tags: A and B from
+ * {@code allocating-baseline}, C and D from {@code no-allocation-baseline}.
  *
  * <p>With {@code bench.jfr} set to true, each JVM also makes a Flight Recorder file. Recording
  * slows the run and allocates memory of its own, so those results go to files that start with
@@ -53,7 +53,7 @@ public final class BenchmarkSuite
    * @param rate messages per second
    * @param waitMode what the handler threads do while they wait
    * @param cpus where the threads run
-   * @param journalDir the folder for the journal
+   * @param journalDir the folder for the journal, or "none" for no journal
    */
   record Variant(String setup, long rate, WaitMode waitMode, CpuLayout cpus, String journalDir)
   {
@@ -85,7 +85,8 @@ public final class BenchmarkSuite
         (Boolean.getBoolean("bench.jfr") ? "jfr_" : "journal_") + time + ".csv");
     Files.createDirectories(file.getParent());
     for (Variant variant : variants) {
-      if (!Files.isDirectory(Path.of(variant.journalDir()))) {
+      if (!variant.journalDir().equals(BenchmarkRun.NO_JOURNAL)
+          && !Files.isDirectory(Path.of(variant.journalDir()))) {
         throw new IllegalArgumentException("no such folder: " + variant.journalDir());
       }
     }
@@ -117,7 +118,7 @@ public final class BenchmarkSuite
    * @param rates messages per second, separated by commas
    * @param waitModes labels of wait modes, separated by commas
    * @param cpus labels of CPU layouts, separated by commas
-   * @param journalDirs folders for the journal, separated by commas
+   * @param journalDirs folders for the journal or "none", separated by commas
    * @return the variants, in the order to measure them
    * @throws IllegalArgumentException if a setting cannot be read
    */

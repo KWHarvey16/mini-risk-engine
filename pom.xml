@@ -23,7 +23,8 @@
     <bench.wait>busy-spin</bench.wait>
     <!-- "none", or the CPUs of the generator, journal, risk handler and recorder: 0+2+4+6. -->
     <bench.cpus>none</bench.cpus>
-    <!-- The folder for each run's journal, which is deleted after the run. It must exist. -->
+    <!-- The folder for each run's journal, which is deleted after the run. It must exist.
+         "none" leaves out the journal. -->
     <bench.journalDir>results</bench.journalDir>
     <!-- "true" makes a Flight Recorder file for each run, to explain results, not to measure. -->
     <bench.jfr>false</bench.jfr>
