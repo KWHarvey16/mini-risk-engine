@@ -17,12 +17,14 @@
     <checkstyle.version>14.6.0</checkstyle.version>
 
     <!-- Benchmark settings. Change one with, for example, "-Dbench.rate=200000". -->
-    <!-- These three can be lists, such as "-Dbench.wait=busy-spin,yielding". -->
+    <!-- These four can be lists, such as "-Dbench.wait=busy-spin,yielding". -->
     <bench.rate>100000</bench.rate>
     <!-- busy-spin, yielding, sleeping or blocking. -->
     <bench.wait>busy-spin</bench.wait>
     <!-- "none", or the CPUs of the generator, journal, risk handler and recorder: 0+2+4+6. -->
     <bench.cpus>none</bench.cpus>
+    <!-- The folder for each run's journal, which is deleted after the run. It must exist. -->
+    <bench.journalDir>results</bench.journalDir>
     <!-- "true" makes a Flight Recorder file for each run, to explain results, not to measure. -->
     <bench.jfr>false</bench.jfr>
     <bench.warmup>1000000</bench.warmup>
@@ -81,6 +83,7 @@
             <argument>-Dbench.rate=${bench.rate}</argument>
             <argument>-Dbench.wait=${bench.wait}</argument>
             <argument>-Dbench.cpus=${bench.cpus}</argument>
+            <argument>-Dbench.journalDir=${bench.journalDir}</argument>
             <argument>-Dbench.jfr=${bench.jfr}</argument>
             <argument>-Dbench.warmup=${bench.warmup}</argument>
             <argument>-Dbench.messages=${bench.messages}</argument>

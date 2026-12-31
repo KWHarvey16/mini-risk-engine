@@ -25,7 +25,7 @@ public final class BenchmarkRun
    * Runs the benchmark once and appends the result to a file.
    *
    * @param args setup, run number, rate, warm-up messages, measured messages, results file, pause
-   *        log, journal file to create, wait mode, CPU layout
+   *        log, journal file to create, wait mode, CPU layout, name of the journal's folder
    * @throws IOException if the journal cannot be created or the result cannot be written
    * @throws InterruptedException if the run is interrupted
    */
@@ -41,6 +41,7 @@ public final class BenchmarkRun
     Path journalFile = Path.of(args[7]);
     WaitMode waitMode = WaitMode.parse(args[8]);
     CpuLayout cpus = CpuLayout.parse(args[9]);
+    String journalDir = args[10];
 
     LatencyRecorder recorder = new LatencyRecorder(System::nanoTime, warmup, messages);
     RiskHandler riskHandler = new RiskHandler(OrderFlow.limits(), OrderFlow.SYMBOLS,
@@ -58,7 +59,7 @@ public final class BenchmarkRun
     long maxPause = PauseLog.longestPause(pauseLog, recorder.measuredFrom(), System.nanoTime());
     Histogram latency = recorder.histogram();
     BenchmarkResult result = new BenchmarkResult(setup, run, rate, waitMode.label(), cpus.label(),
-        warmup, messages, recorder.accepted(), recorder.rejected(),
+        journalDir, warmup, messages, recorder.accepted(), recorder.rejected(),
         latency.getValueAtPercentile(50), latency.getValueAtPercentile(99),
         latency.getValueAtPercentile(99.9), latency.getMaxValue(), maxPause, collections(),
         System.getProperty("bench.cpu", "unknown"),

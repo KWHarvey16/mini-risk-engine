@@ -29,16 +29,13 @@ class BenchmarkResultTest
         result("A", 1_000, 1_000, 5_000), result("A", 1_000, 2_000, 7_000),
         result("A", 0, 8_000, 8_000)));
 
-    assertTrue(
-        summary.contains("| A | 100000 | yielding | none | 3 | 2.0 | 2.0 | 2.0 | 9.0 | 0.9 |"),
-        summary);
-    assertTrue(
-        summary.contains(
-            "| A, no warm-up | 100000 | yielding | none | 1 | 8.0 | 8.0 | 8.0 | 8.0 | 0.8 |"),
-        summary);
+    String warm = "| A | 100000 | yielding | none | results | 3 |";
+    String cold = "| A, no warm-up | 100000 | yielding | none | results | 1 |";
+    assertTrue(summary.contains(warm + " 2.0 | 2.0 | 2.0 | 9.0 | 0.9 |"), summary);
+    assertTrue(summary.contains(cold + " 8.0 | 8.0 | 8.0 | 8.0 | 0.8 |"), summary);
   }
 
-  /** Results with a different rate, wait mode or CPUs are not mixed in one row. */
+  /** Results with different settings are not mixed in one row. */
   @Test
   void summaryKeepsVariantsApart()
   {
@@ -48,12 +45,14 @@ class BenchmarkResultTest
     String summary = BenchmarkSuite.summary(
         List.of(first, BenchmarkResult.fromCsv(line.replace("100000", "200000")),
             BenchmarkResult.fromCsv(line.replace("yielding", "blocking")),
-            BenchmarkResult.fromCsv(line.replace("none", "0+2+4+6"))));
+            BenchmarkResult.fromCsv(line.replace("none", "0+2+4+6")),
+            BenchmarkResult.fromCsv(line.replace("results", "/dev/shm"))));
 
-    assertTrue(summary.contains("| C | 100000 | yielding | none | 1 |"), summary);
-    assertTrue(summary.contains("| C | 200000 | yielding | none | 1 |"), summary);
-    assertTrue(summary.contains("| C | 100000 | blocking | none | 1 |"), summary);
-    assertTrue(summary.contains("| C | 100000 | yielding | 0+2+4+6 | 1 |"), summary);
+    assertTrue(summary.contains("| C | 100000 | yielding | none | results | 1 |"), summary);
+    assertTrue(summary.contains("| C | 200000 | yielding | none | results | 1 |"), summary);
+    assertTrue(summary.contains("| C | 100000 | blocking | none | results | 1 |"), summary);
+    assertTrue(summary.contains("| C | 100000 | yielding | 0+2+4+6 | results | 1 |"), summary);
+    assertTrue(summary.contains("| C | 100000 | yielding | none | /dev/shm | 1 |"), summary);
   }
 
   /** Every combination is measured, and both setups with the first settings come first. */
@@ -61,20 +60,23 @@ class BenchmarkResultTest
   void variantsAreEveryCombination()
   {
     List<BenchmarkSuite.Variant> variants = BenchmarkSuite.variants("1000,2000",
-        "busy-spin,sleeping,blocking", "none,0+2+4+6");
+        "busy-spin,sleeping,blocking", "none,0+2+4+6", "results,/dev/shm");
 
-    assertEquals(2 * 2 * 3 * 2, variants.size());
+    assertEquals(2 * 2 * 3 * 2 * 2, variants.size());
     assertEquals(variants.size(), Set.copyOf(variants).size());
     assertEquals(
-        List.of(new BenchmarkSuite.Variant("C", 1_000, WaitMode.BUSY_SPIN, CpuLayout.UNPINNED),
-            new BenchmarkSuite.Variant("D", 1_000, WaitMode.BUSY_SPIN, CpuLayout.UNPINNED)),
+        List.of(new BenchmarkSuite.Variant("C", 1_000, WaitMode.BUSY_SPIN, CpuLayout.UNPINNED,
+            "results"),
+            new BenchmarkSuite.Variant("D", 1_000, WaitMode.BUSY_SPIN, CpuLayout.UNPINNED,
+                "results")),
         variants.subList(0, 2));
   }
 
   /** Creates a result whose percentiles are all the same. */
   private static BenchmarkResult result(String setup, long warmup, long percentile, long max)
   {
-    return new BenchmarkResult(setup, 1, 100_000, "yielding", "none", warmup, 10, 9, 1, percentile,
+    return new BenchmarkResult(setup, 1, 100_000, "yielding", "none", "results", warmup, 10, 9, 1,
+        percentile,
         percentile,
         percentile, max, max / 10, "G1 Young Generation=2", "Some CPU", "Some OS 1", "Some JVM 25",
         "-Xms1g -Xmx1g");

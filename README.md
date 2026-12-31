@@ -96,7 +96,7 @@ mvn compile exec:exec -Dbench.messages=10000000
 
 ### Tuning runs
 
-`bench.rate`, `bench.wait` and `bench.cpus` can each be a list. The suite measures every
+`bench.rate`, `bench.wait`, `bench.cpus` and `bench.journalDir` can each be a list. The suite measures every
 combination, so change one or two at a time. The quotes are needed in PowerShell.
 
 Compare the wait modes, with and without pinning:
@@ -110,6 +110,16 @@ Find the highest rate that it can keep up with:
 ```
 mvn compile exec:exec "-Dbench.rate=100000,200000,500000,1000000,2000000,5000000"
 ```
+
+Compare a journal on disk with one in memory (Linux only):
+
+```
+mvn compile exec:exec "-Dbench.journalDir=results,/dev/shm"
+```
+
+Linux keeps `/dev/shm` in memory, so this shows how much of the latency comes from the disk. With
+the default settings, the journal needs about 700 MB there. It is deleted after each run. A journal
+in memory does not survive a restart, so this is for finding causes, not for real use.
 
 `bench.cpus` has the CPUs of the generator, journal, risk handler and recorder, in that order. Two
 logical CPUs can share a physical core, and busy-spinning threads should not share one. On Linux,
