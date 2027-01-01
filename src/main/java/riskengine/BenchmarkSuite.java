@@ -14,10 +14,17 @@ import java.util.function.ToLongFunction;
 
 /**
  * Measures every setup several times, each run in its own JVM, and prints a summary. Settings are
- * system properties that start with {@code bench.}; the defaults are in pom.xml. This code
- * measures setups C and D with the journal added. The four setups in the spec have no journal, and
- * are measured from Git tags: A and B from {@code allocating-baseline}, C and D from
- * {@code no-allocation-baseline}.
+ * system properties that start with {@code bench.}; the defaults are in pom.xml. The rate, wait
+ * mode, CPUs and journal folder can each be a list separated by commas, and every combination is
+ * measured.
+ *
+ * <p>This code measures setups C and D with the journal added, unless its folder is "none". The
+ * four setups in the spec have no journal, and are measured from Git tags: A and B from
+ * {@code allocating-baseline-4}, C and D from {@code no-allocation-baseline-4}.
+ *
+ * <p>With {@code bench.jfr} set to true, each JVM also makes a Flight Recorder file. Recording
+ * slows the run and allocates memory of its own, so those results go to files that start with
+ * {@code jfr_}, and are only for finding out what happened.
  */
 public final class BenchmarkSuite
 {
@@ -39,6 +46,19 @@ public final class BenchmarkSuite
         "-XX:+ExitOnOutOfMemoryError"));
   }
 
+  /**
+   * One combination of the settings that can be lists.
+   *
+   * @param setup the setup's letter
+   * @param rate messages per second
+   * @param waitMode what the handler threads do while they wait
+   * @param cpus where the threads run
+   * @param journalDir the folder for the journal, or "none" for no journal
+   */
+  record Variant(String setup, long rate, WaitMode waitMode, CpuLayout cpus, String journalDir)
+  {
+  }
+
   /** Not used: this class has only static methods. */
   private BenchmarkSuite()
   {
@@ -49,26 +69,39 @@ public final class BenchmarkSuite
    *
    * @param args not used
    * @throws IOException if a run cannot be started or its result cannot be read
+   * @throws IllegalArgumentException if a setting cannot be read or a journal folder is missing
    * @throws InterruptedException if the suite is interrupted
    */
   public static void main(String[] args) throws IOException, InterruptedException
   {
     int runs = Integer.getInteger("bench.runs");
     String warmup = System.getProperty("bench.warmup");
+    // Read before anything runs, so that a mistake in a setting is reported at once.
+    List<Variant> variants = variants(System.getProperty("bench.rate"),
+        System.getProperty("bench.wait"), System.getProperty("bench.cpus"),
+        System.getProperty("bench.journalDir"));
     String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss"));
-    Path file = Path.of("results", "journal_" + time + ".csv");
+    Path file = Path.of("results",
+        (Boolean.getBoolean("bench.jfr") ? "jfr_" : "journal_") + time + ".csv");
     Files.createDirectories(file.getParent());
-    Files.writeString(file, BenchmarkResult.CSV_HEADER + "\n");
-
-    // Alternate the setups, so that a slow change in the machine affects all of them.
-    String cpu = cpuName();
-    for (int run = 1; run <= runs; run++) {
-      for (String setup : COLLECTOR_FLAGS.keySet()) {
-        startRun(setup, run, warmup, cpu, file);
+    for (Variant variant : variants) {
+      if (!variant.journalDir().equals(BenchmarkRun.NO_JOURNAL)
+          && !Files.isDirectory(Path.of(variant.journalDir()))) {
+        throw new IllegalArgumentException("no such folder: " + variant.journalDir());
       }
     }
-    for (String setup : COLLECTOR_FLAGS.keySet()) {
-      startRun(setup, 1, "0", cpu, file);
+    Files.writeString(file, BenchmarkResult.CSV_HEADER + "\n");
+
+    // Alternate the variants, so that a slow change in the machine affects all of them.
+    String cpu = cpuName();
+    for (int run = 1; run <= runs; run++) {
+      for (Variant variant : variants) {
+        startRun(variant, run, warmup, cpu, file);
+      }
+    }
+    // Without a warm-up, measure each setup only with the first of each setting.
+    for (Variant variant : variants.subList(0, COLLECTOR_FLAGS.size())) {
+      startRun(variant, 1, "0", cpu, file);
     }
 
     List<String> lines = Files.readAllLines(file);
@@ -79,7 +112,36 @@ public final class BenchmarkSuite
   }
 
   /**
-   * Formats the results as a Markdown table in microseconds, with one row for each setup and
+   * Lists every combination of the settings. The setups change fastest, so the first few variants
+   * are all the setups with the first of each setting.
+   *
+   * @param rates messages per second, separated by commas
+   * @param waitModes labels of wait modes, separated by commas
+   * @param cpus labels of CPU layouts, separated by commas
+   * @param journalDirs folders for the journal or "none", separated by commas
+   * @return the variants, in the order to measure them
+   * @throws IllegalArgumentException if a setting cannot be read
+   */
+  static List<Variant> variants(String rates, String waitModes, String cpus, String journalDirs)
+  {
+    List<Variant> variants = new ArrayList<>();
+    for (String rate : rates.split(",", -1)) {
+      for (String waitMode : waitModes.split(",", -1)) {
+        for (String layout : cpus.split(",", -1)) {
+          for (String journalDir : journalDirs.split(",", -1)) {
+            for (String setup : COLLECTOR_FLAGS.keySet()) {
+              variants.add(new Variant(setup, Long.parseLong(rate), WaitMode.parse(waitMode),
+                  CpuLayout.parse(layout), journalDir));
+            }
+          }
+        }
+      }
+    }
+    return variants;
+  }
+
+  /**
+   * Formats the results as a Markdown table in microseconds, with one row for each variant and
    * warm-up. Percentiles are the median over the runs. Max latency and max pause are the highest of
    * all runs, and may come from different runs.
    *
@@ -90,14 +152,18 @@ public final class BenchmarkSuite
   {
     Map<String, List<BenchmarkResult>> groups = new LinkedHashMap<>();
     for (BenchmarkResult result : results) {
-      String name = result.setup() + (result.warmup() == 0 ? ", no warm-up" : "");
+      String name = String.join(" | ",
+          result.setup() + (result.warmup() == 0 ? ", no warm-up" : ""),
+          String.valueOf(result.rate()), result.waitMode(), result.cpus(),
+          result.journalDir());
       groups.computeIfAbsent(name, key -> new ArrayList<>()).add(result);
     }
 
     StringBuilder table = new StringBuilder();
     table.append(
-        "| Setup | Runs | p50 (us) | p99 (us) | p99.9 (us) | max (us) | max pause (us) |\n");
-    table.append("| --- | --- | --- | --- | --- | --- | --- |\n");
+        "| Setup | Rate | Wait | CPUs | Journal | Runs | p50 (us) | p99 (us) | p99.9 (us) |"
+            + " max (us) | max pause (us) |\n");
+    table.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
     groups.forEach((name, group) -> {
       long max = group.stream().mapToLong(BenchmarkResult::max).max().orElseThrow();
       long maxPause = group.stream().mapToLong(BenchmarkResult::maxPause).max().orElseThrow();
@@ -123,10 +189,11 @@ public final class BenchmarkSuite
   }
 
   /**
-   * Runs {@link BenchmarkRun} in a new JVM and waits for it to finish. The JVM's pause log goes
-   * next to the results file, and so does its journal, which is deleted after the run.
+   * Runs {@link BenchmarkRun} in a new JVM and waits for it to finish. The JVM's pause log and
+   * any Flight Recorder file go next to the results file. Its journal goes to the variant's
+   * folder, and is deleted after the run.
    *
-   * @param setup the setup's letter
+   * @param variant the settings to measure
    * @param run which repetition this is
    * @param warmup messages to discard before measuring
    * @param cpu processor name, to store with the result
@@ -135,30 +202,40 @@ public final class BenchmarkSuite
    * @throws InterruptedException if the suite is interrupted
    * @throws IllegalStateException if the run fails
    */
-  private static void startRun(String setup, int run, String warmup, String cpu, Path file)
+  private static void startRun(Variant variant, int run, String warmup, String cpu, Path file)
       throws IOException, InterruptedException
   {
-    System.out.println("Setup " + setup + ", run " + run + ", warm-up " + warmup);
+    String setup = variant.setup();
+    String description = String.join("_", setup, String.valueOf(variant.rate()),
+        variant.waitMode().label(), variant.cpus().label(),
+        variant.journalDir().replaceAll("[^A-Za-z0-9]+", "-"), String.valueOf(run));
+    System.out.println("Run " + description + ", warm-up " + warmup);
     String heap = System.getProperty(HEAP_PROPERTIES.get(setup));
     String name = file.getFileName().toString().replace(".csv", "");
-    String runName = name + "_" + setup + run + (warmup.equals("0") ? "_cold" : "");
+    String runName = name + "_" + description + (warmup.equals("0") ? "_cold" : "");
     Path pauseLog = file.resolveSibling(runName + ".log");
-    Path journal = file.resolveSibling(runName + ".journal");
+    Path journal = Path.of(variant.journalDir(), runName + ".journal");
 
     List<String> command = new ArrayList<>();
     command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
     command.addAll(COLLECTOR_FLAGS.get(setup));
     command.addAll(List.of("-Xms" + heap, "-Xmx" + heap, "-XX:+AlwaysPreTouch"));
     command.addAll(PauseLog.flags(pauseLog));
+    if (Boolean.getBoolean("bench.jfr")) {
+      Path recording = file.resolveSibling(runName + ".jfr");
+      command.add("-XX:StartFlightRecording=settings=profile,filename=" + recording);
+    }
+    command.add("--enable-native-access=ALL-UNNAMED"); // Pinning calls the operating system.
     command.addAll(List.of("-Dbench.cpu=" + cpu, "-cp", System.getProperty("java.class.path"),
-        BenchmarkRun.class.getName(), setup, String.valueOf(run), System.getProperty("bench.rate"),
+        BenchmarkRun.class.getName(), setup, String.valueOf(run), String.valueOf(variant.rate()),
         warmup, System.getProperty("bench.messages"), file.toString(), pauseLog.toString(),
-        journal.toString()));
+        journal.toString(), variant.waitMode().label(), variant.cpus().label(),
+        variant.journalDir()));
     int exitCode = new ProcessBuilder(command).inheritIO().start().waitFor();
     Files.deleteIfExists(journal);
     if (exitCode != 0) {
       throw new IllegalStateException(
-          "setup " + setup + ", run " + run + " failed with exit code " + exitCode);
+          "run " + description + " failed with exit code " + exitCode);
     }
   }
 

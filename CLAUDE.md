@@ -6,7 +6,7 @@ A learning project in low-latency Java. Read private/SPEC.md (not in Git) before
 
 ## Scope
 
-- Work on one milestone at a time. Current: **milestone 4**. Do not start the next one
+- Work on one milestone at a time. Current: **milestone 5**. Do not start the next one
   or add its dependencies until told to.
 - Write everything from general knowledge. Never use any employer's code, message
   formats or internal design details.
@@ -45,16 +45,26 @@ A learning project in low-latency Java. Read private/SPEC.md (not in Git) before
 - Latency runs from a message's intended time to when the recorder handles it. The schedule never
   moves when the generator falls behind.
 - Runs A and B create a new `OrderEvent` for each message. Measure them from the Git tag
-  `allocating-baseline`, with the same `bench.rate`, `bench.warmup` and `bench.messages` as C and D.
+  `allocating-baseline-4`, with the same `bench.rate`, `bench.warmup` and `bench.messages` as C
+  and D.
 - Runs C and D for the spec's table have no journal either. Measure them from the Git tag
-  `no-allocation-baseline`. The current code measures C and D with the journal added, in files that
-  start with `journal_`.
+  `no-allocation-baseline-4`. The current code measures C and D with the journal added, in files
+  that start with `journal_`. With `bench.journalDir=none` it leaves the journal out.
 - The ring buffer's events are preallocated and reused, and nothing on the hot path may allocate.
   `AllocationTest` checks this in the unit tests.
 - Run D's heap (`bench.epsilonHeap`) must stay too small for one object per message. Otherwise D
   could finish even though the hot path allocates.
 - `OrderFlow` allocates nothing, so that garbage comes only from the code being measured.
-- Every run has its own JVM, and the setups alternate.
+- Every run has its own JVM, and the variants alternate.
+- `bench.rate`, `bench.wait`, `bench.cpus` and `bench.journalDir` can be lists separated by commas.
+  Every combination is measured. The defaults, `busy-spin`, `none` and `results`, are what
+  milestones 2 to 4 used.
+- `bench.jfr=true` adds a Flight Recorder file to each run. Those runs explain results and are never
+  used as results. Their files start with `jfr_`.
+- The thread that sends the messages is pinned last. On Linux, the threads that a pinned thread
+  starts are pinned too.
+- `README.md` has the method and the results. Only runs on the physical Linux machine count as
+  results.
 - Each JVM logs its pauses next to the results file. A max latency far above `max_pause_ns` came
   from outside the JVM.
 

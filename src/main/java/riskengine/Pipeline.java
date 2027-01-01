@@ -1,20 +1,25 @@
 package riskengine;
 
-import com.lmax.disruptor.BusySpinWaitStrategy;
+import com.lmax.disruptor.EventHandler;
 import com.lmax.disruptor.ExceptionHandler;
 import com.lmax.disruptor.RingBuffer;
 import com.lmax.disruptor.dsl.Disruptor;
 import com.lmax.disruptor.dsl.ProducerType;
-import com.lmax.disruptor.util.DaemonThreadFactory;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The ring buffer and its handlers: the journal, the risk handler, then the latency recorder. Each
- * handler has its own thread, which busy-spins while it waits. The risk handler sees each message
- * after the journal has handled it. If the journal cannot store one, for example because it is
- * full, the message still continues, but {@link #awaitLast} reports that the run failed. Only one
- * thread may call {@link #send}. The events are created with the ring buffer and reused, so sending
- * a message allocates nothing.
+ * handler has its own thread, which can be pinned to a CPU. A {@link WaitMode} decides what the
+ * threads do while they wait. The risk handler sees each message after the journal has handled it.
+ * If the journal cannot store one, for example because it is full, the message still continues, but
+ * {@link #awaitLast} reports that the run failed. Only one thread may call {@link #send}. The
+ * events are created with the ring buffer and reused, so sending a message allocates nothing.
+ * The journal can be left out, to measure what it costs.
  */
 public final class Pipeline implements AutoCloseable
 {
@@ -34,11 +39,11 @@ public final class Pipeline implements AutoCloseable
   /** The last handler. */
   private final LatencyRecorder recorder;
 
-  /** The first exception thrown by a handler, or null. */
-  private final AtomicReference<Throwable> failure = new AtomicReference<>();
+  /** Names the handler that failed first, with its exception as the cause, or is null. */
+  private final AtomicReference<IllegalStateException> failure = new AtomicReference<>();
 
   /**
-   * Creates the pipeline and starts its handler threads.
+   * Creates the pipeline and starts its handler threads, which busy-spin and are not pinned.
    *
    * @param flow decides what each message contains
    * @param journal stores each message first; the caller closes it after closing the pipeline
@@ -48,15 +53,54 @@ public final class Pipeline implements AutoCloseable
   public Pipeline(OrderFlow flow, Journal journal, RiskHandler riskHandler,
       LatencyRecorder recorder)
   {
+    this(flow, journal, riskHandler, recorder, WaitMode.BUSY_SPIN, CpuLayout.UNPINNED);
+  }
+
+  /**
+   * Creates the pipeline and starts its handler threads. Returns once they are pinned. The caller
+   * pins the thread that sends the messages.
+   *
+   * @param flow decides what each message contains
+   * @param journal stores each message first; the caller closes it after closing the pipeline.
+   *        May be null, to leave out the journal and its thread
+   * @param riskHandler checks each message; from now on only its handler thread may use it
+   * @param recorder records each result
+   * @param waitMode what the handler threads do while they wait
+   * @param cpus where the handler threads run
+   * @throws IllegalStateException if a thread cannot be pinned
+   */
+  public Pipeline(OrderFlow flow, Journal journal, RiskHandler riskHandler,
+      LatencyRecorder recorder, WaitMode waitMode, CpuLayout cpus)
+  {
     this.flow = flow;
     this.recorder = recorder;
-    disruptor = new Disruptor<>(OrderEvent::new, RING_SIZE, DaemonThreadFactory.INSTANCE,
-        ProducerType.SINGLE, new BusySpinWaitStrategy());
+    // The Disruptor asks for the threads in the order that the handlers are added below.
+    List<HandlerThread> handlerThreads = new ArrayList<>();
+    if (journal != null) {
+      handlerThreads.add(new HandlerThread("journal", cpus.journal()));
+    }
+    handlerThreads.add(new HandlerThread("risk", cpus.risk()));
+    handlerThreads.add(new HandlerThread("recorder", cpus.recorder()));
+    Iterator<HandlerThread> threads = handlerThreads.iterator();
+    List<CompletableFuture<Void>> pinned = new ArrayList<>();
+    disruptor = new Disruptor<>(OrderEvent::new, RING_SIZE,
+        task -> threads.next().create(task, pinned), ProducerType.SINGLE, waitMode.newStrategy());
     disruptor.setDefaultExceptionHandler(new FailureKeeper());
-    disruptor.handleEventsWith(journal)
-        .then((event, sequence, endOfBatch) -> riskHandler.onEvent(event))
-        .then(recorder);
+    EventHandler<OrderEvent> risk = (event, sequence, endOfBatch) -> riskHandler.onEvent(event);
+    if (journal != null) {
+      disruptor.handleEventsWith(journal).then(risk).then(recorder);
+    }
+    else {
+      disruptor.handleEventsWith(risk).then(recorder);
+    }
     ringBuffer = disruptor.start();
+    try {
+      pinned.forEach(CompletableFuture::join);
+    }
+    catch (CompletionException exception) {
+      disruptor.halt();
+      throw new IllegalStateException("cannot pin the handler threads", exception.getCause());
+    }
   }
 
   /**
@@ -88,7 +132,7 @@ public final class Pipeline implements AutoCloseable
     while (!done) {
       done = recorder.awaitLast(100);
       if (failure.get() != null) {
-        throw new IllegalStateException("a handler failed", failure.get());
+        throw failure.get();
       }
     }
   }
@@ -100,6 +144,42 @@ public final class Pipeline implements AutoCloseable
     disruptor.halt();
   }
 
+  /**
+   * Describes a handler's thread.
+   *
+   * @param name the handler's name
+   * @param cpu where the thread runs, from a {@link CpuLayout}
+   */
+  private record HandlerThread(String name, int cpu)
+  {
+
+    /**
+     * Creates the thread, which pins itself before it handles anything.
+     *
+     * @param task handles the messages
+     * @param pinned gets a future that completes when the thread is pinned, or has failed to be
+     * @return the thread, not started
+     */
+    Thread create(Runnable task, List<CompletableFuture<Void>> pinned)
+    {
+      CompletableFuture<Void> done = new CompletableFuture<>();
+      pinned.add(done);
+      Thread thread = new Thread(() -> {
+        try {
+          CpuLayout.pinCurrentThread(cpu);
+          done.complete(null);
+        }
+        catch (Throwable exception) {
+          done.completeExceptionally(exception);
+        }
+        // Runs even after a failure, because the Disruptor can only stop a handler that started.
+        task.run();
+      }, name);
+      thread.setDaemon(true);
+      return thread;
+    }
+  }
+
   /** Keeps the first exception from a handler, so that a run with a failure gives no result. */
   private final class FailureKeeper implements ExceptionHandler<OrderEvent>
   {
@@ -107,19 +187,30 @@ public final class Pipeline implements AutoCloseable
     @Override
     public void handleEventException(Throwable exception, long sequence, OrderEvent event)
     {
-      failure.compareAndSet(null, exception);
+      keep(exception);
     }
 
     @Override
     public void handleOnStartException(Throwable exception)
     {
-      failure.compareAndSet(null, exception);
+      keep(exception);
     }
 
     @Override
     public void handleOnShutdownException(Throwable exception)
     {
-      failure.compareAndSet(null, exception);
+      keep(exception);
+    }
+
+    /**
+     * Keeps an exception if it is the first. Runs on the thread of the handler that failed.
+     *
+     * @param exception the exception
+     */
+    private void keep(Throwable exception)
+    {
+      failure.compareAndSet(null, new IllegalStateException(
+          "the " + Thread.currentThread().getName() + " handler failed", exception));
     }
   }
 }
