@@ -47,6 +47,20 @@ class LatencyRecorderTest
     assertEquals(0, recorder.rejected());
   }
 
+  /**
+   * The warm-up never touches the measured histogram, so it does not have to be cleared when
+   * measuring starts. Clearing it would delay the first measured messages.
+   */
+  @Test
+  void keepsTheWarmupOutOfTheMeasuredHistogram()
+  {
+    LatencyRecorder recorder = new LatencyRecorder(() -> now, 2, 1);
+    finish(recorder, 0, 0, 1_000_000, OrderEvent.RESULT_ACCEPT);
+    finish(recorder, 1, 0, 1_000_000, OrderEvent.RESULT_ACCEPT);
+
+    assertEquals(0, recorder.histogram().getTotalCount());
+  }
+
   /** Gives the recorder a message that was due and finished at the given times. */
   private void finish(LatencyRecorder recorder, long sequence, long due, long finished, byte result)
   {
