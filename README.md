@@ -3,7 +3,30 @@
 A small pre-trade risk check in Java. It accepts or rejects simulated orders against each client's
 limits, and measures how garbage collection and allocation affect the slowest responses.
 
-**Status:** everything has been measured.
+**The main result:** the best setup handled **6 million messages a second** on a 6-core desktop
+processor. Typically, half the messages took about 1 microsecond (µs) or less and 99.9% took less
+than 5 µs. The slowest message in any run took 55 µs. Two changes did the most for the slowest
+message: allocating nothing, and reserving CPU cores for the program.
+
+| Setup, each adding to the one above | Messages a second | p50 (µs) | p99.9 (µs) | Slowest in any run (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| New objects for each message | 100,000 | 0.761 | 1.487 | 2,499 |
+| No allocation | 100,000 | 0.650 | 1.721 | 180 |
+| Reserved cores | 100,000 | 0.646 | 1.694 | 50 |
+| A journal in memory | 100,000 | 0.756 | 1.805 | 46 |
+| 60 times the message rate | 6,000,000 | 0.991 | 4.803 | 55 |
+
+- **The best combination** was no allocation, a reserved core for each thread, busy-spinning, and
+  objects aligned to cache lines. Every row above uses pinned threads, busy-spinning and alignment.
+- **The collector matters little once nothing is allocated.** The table uses G1, Java's default,
+  which never had to collect. Epsilon, which never frees memory, gave similar results with a
+  slightly lower p99.9. It used only about 14 MB in a whole run of at least 10 million messages.
+- **The limit was about 6.5 to 6.7 million messages a second.** Above that, messages arrive faster
+  than they can be handled, and the delay keeps growing.
+- **A journal on a hard drive was not as steady.** 7 of 20 runs stalled for 3.8 to 124 ms.
+
+Each row is from five or ten runs of 10 million messages. See the [full results](#results) and
+[what surprised me](#what-surprised-me).
 
 ## How it works
 
