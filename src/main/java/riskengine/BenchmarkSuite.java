@@ -20,7 +20,7 @@ import java.util.function.ToLongFunction;
  *
  * <p>This code measures setups C and D with the journal added, unless its folder is "none". The
  * four setups in the spec have no journal, and are measured from Git tags: A and B from
- * {@code allocating-baseline}, C and D from {@code no-allocation-baseline}.
+ * {@code allocating-baseline-4}, C and D from {@code no-allocation-baseline-4}.
  *
  * <p>With {@code bench.jfr} set to true, each JVM also makes a Flight Recorder file. Recording
  * slows the run and allocates memory of its own, so those results go to files that start with

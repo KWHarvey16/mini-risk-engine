@@ -3,9 +3,7 @@
 A small pre-trade risk check in Java. It accepts or rejects simulated orders against each client's
 limits, and measures how garbage collection and allocation affect the slowest responses.
 
-**Status:** everything has been measured. The four main setups, thread pinning and the wait modes
-are being measured again, because [the recorder caused most of their
-maximum](#delays-caused-by-the-recorder).
+**Status:** everything has been measured.
 
 ## How it works
 
@@ -44,9 +42,10 @@ microseconds (µs), and the [results](#results) have the full measurements.
   compare-and-swap to claim a slot. The Disruptor also pads its counters, so that two threads do not
   slow each other down by writing to the same cache line (false sharing).
 - **Busy-spinning.** A waiting thread checks for the next message in a loop instead of sleeping, so
-  Linux never has to wake it. The median was 0.75 µs with busy-spin and 17.6 µs with blocking.
+  Linux never has to wake it. The median was 0.76 µs with busy-spin and 17.6 µs with blocking.
 - **Core pinning.** Each thread can be kept on its own core. It then keeps the data in that core's
-  cache, and Linux cannot move it in the middle of a run. Pinning lowered the median by 20 to 26%.
+  cache, and Linux cannot move it in the middle of a run. Pinning made the median much steadier, and
+  lowered it by up to 15%.
 - **Enough cores.** Each busy-spinning thread needs a whole physical core. With the journal there
   are four, and the operating system and the JVM's own threads need some room too. The test machine
   has six. Two logical CPUs on one core share its resources, so the pinned threads use different
@@ -58,7 +57,7 @@ microseconds (µs), and the [results](#results) have the full measurements.
 ### Memory
 
 - **No allocation for each message.** The events, the orders and the arrays are created at startup
-  and reused. With no garbage there is nothing to collect: G1 paused for up to 1,744 µs in setup A,
+  and reused. With no garbage there is nothing to collect: G1 paused for up to 2,444 µs in setup A,
   and never in setup C. `AllocationTest` checks this.
 - **Cache locality.** Reading from a core's own cache is far faster than reading from main memory,
   so data that is used together should be stored together. Exposure and positions are flat `long`
@@ -91,7 +90,7 @@ microseconds (µs), and the [results](#results) have the full measurements.
   need [a longer warm-up](#rates).
 - **A fixed heap, touched at the start.** The heap never grows or shrinks, and Linux provides all of
   its memory before the first message.
-- **A suitable collector.** ZGC's longest pause was 127 µs, against 1,744 µs for G1. Removing the
+- **A suitable collector.** ZGC's longest pause was 133 µs, against 2,444 µs for G1. Removing the
   allocation did better still, because then neither G1 nor Epsilon paused at all.
 - **Objects aligned to cache lines.** The JVM flag `-XX:ObjectAlignmentInBytes=64` starts every
   object on its own cache line. It raised the highest rate that D could handle by about 20%. See
@@ -101,7 +100,11 @@ microseconds (µs), and the [results](#results) have the full measurements.
 
 - **Reserved cores.** The boot option `isolcpus` keeps other programs off the cores that the threads
   are pinned to. The [journal](#journal-1), [rates](#rates) and [alignment](#memory-alignment)
-  results use it.
+  results use it. With the same code and the journal in memory, the median maximum of C and D was 41
+  and 45 µs with reserved cores, and 176 and 183 µs without. p99 was also steadier: it went above
+  2 µs in 23 of 100 pinned runs without reserved cores, and in none of 94 with them. These counts
+  cover every busy-spin run of C and D at 100,000 messages a second since the journal was added,
+  including older batches with the original recorder.
 - **A fixed clock speed.** The CPU governor was set to `performance`, so the cores do not slow down
   between messages.
 
@@ -157,13 +160,18 @@ microseconds, except in the [Rates](#rates) section. They are all from one physi
 | Message rate | 100,000 a second, except in [Rates](#rates) |
 | Messages | 1,000,000 to warm up (10,000,000 for rates of 2,000,000 and above), then 10,000,000 measured |
 | Heap | 256 MB. For setup D, 256 MB in Rates and Memory alignment, and 64 MB elsewhere |
-| JVM flags | `-Xms` equal to `-Xmx`, `-XX:+AlwaysPreTouch`, and the collector |
+| JVM flags | `-Xms` equal to `-Xmx`, `-XX:+AlwaysPreTouch`, the collector, and `-XX:ObjectAlignmentInBytes=64` except where noted |
 
-Two groups of results are not directly comparable. The [Journal](#journal-1), [Rates](#rates) and
-[Memory alignment](#memory-alignment) sections are the newest. They use the corrected recorder and
-reserved cores (`isolcpus=2-5,8-11 nohz_full=2-5,8-11 rcu_nocbs=2-5,8-11 irqaffinity=0-1,6-7`). The
-four main setups, [Pinning](#pinning) and [Wait modes](#wait-modes) used neither, so a maximum of
-about 0.5 to 0.6 ms there is mostly the recorder's own delay.
+The results are in two groups, which are not directly comparable:
+
+- **The four main setups, [Pinning](#pinning) and [Wait modes](#wait-modes)** were measured without
+  reserved cores.
+- **[Journal](#journal-1), [Rates](#rates) and [Memory alignment](#memory-alignment)** were measured
+  on reserved cores (`isolcpus=2-5,8-11 nohz_full=2-5,8-11 rcu_nocbs=2-5,8-11
+  irqaffinity=0-1,6-7`).
+
+Both groups use the corrected recorder. Objects were aligned, except in the runs that show what
+alignment does.
 
 Every time in the tables is in microseconds (µs). 1,000 µs is 1 millisecond (ms), and 1,000,000 µs
 is 1 second.
@@ -212,69 +220,86 @@ allocates nothing.
 
 | Setup | Code | Collector | Measured from |
 | --- | --- | --- | --- |
-| A | New objects for each message | G1 | tag `allocating-baseline` |
-| B | New objects for each message | Generational ZGC | tag `allocating-baseline` |
-| C | No allocation | G1 | tag `no-allocation-baseline` |
-| D | No allocation | Epsilon, which never frees memory | tag `no-allocation-baseline` |
+| A | New objects for each message | G1 | tag `allocating-baseline-4` |
+| B | New objects for each message | Generational ZGC | tag `allocating-baseline-4` |
+| C | No allocation | G1 | tag `no-allocation-baseline-4` |
+| D | No allocation | Epsilon, which never frees memory | tag `no-allocation-baseline-4` |
 
 D is also a proof: its heap is too small for one object per message, so it would run out of memory
 if handling a message allocated. None of these four has the journal.
 
-Five runs each, with busy-spinning threads that are not pinned:
+Five runs each, with busy-spinning threads pinned to `2+3+4+5`. [Pinning](#pinning) also has the
+runs that were not pinned:
 
 | Setup | p50 (µs) | p99 (µs) | p99.9 (µs) | Median max (µs) | Highest max (µs) | Longest JVM pause (µs) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| A | 1.076 | 1.362 | 1.493 | 1,615 | 1,808 | 1,744 |
-| B | 0.870 | 1.808 | 4.531 | 572 | 587 | 127 |
-| C | 0.642 | 1.590 | 2.141 | 536 | 577 | 0 |
-| D | 0.903 | 1.396 | 1.678 | 508 | 540 | 0 |
+| A | 0.761 | 1.060 | 1.487 | 2,361 | 2,499 | 2,444 |
+| B | 0.787 | 1.299 | 2.755 | 188 | 194 | 133 |
+| C | 0.650 | 1.346 | 1.721 | 177 | 180 | 0 |
+| D | 0.649 | 1.182 | 1.432 | 180 | 244 | 0 |
 
-- **A's maximum is garbage collection.** G1 collected about 10 times per run. In every run, the
-  maximum latency was less than 0.1 ms above the longest pause. With so few collections, the pauses
-  delay too few messages to show at p99.9.
+- **A's maximum is garbage collection.** G1 collected 16 times per run. In every run, the maximum
+  latency was less than 0.1 ms above the longest pause. With so few collections, the pauses delay
+  too few messages to show at p99.9.
 - **B swaps long pauses for a slower p99.9.** ZGC does most of its work while the program runs, so
-  its longest pause was 0.13 ms instead of 1.7 ms. It collected about 55 times per run, and its
+  its longest pause was 0.13 ms instead of 2.4 ms. It collected about 87 times per run, and its
   p99.9 was the highest of the four. The likely reason is that its work competes with the handlers
   for memory and CPU time, but these runs do not prove that.
 - **C and D never paused.** C made no collections, and D finished every run in a heap that could not
   hold one object per message.
-- **The 0.5 ms maximum of C and D came mostly from the measurement itself.** See [Delays caused by
-  the recorder](#delays-caused-by-the-recorder). B's is probably the same.
-- **Do not rank the setups by p50.** Without pinning, it moved between about 0.63 and 0.92 from
-  one run of C or D to the next, which is more than the gap between them.
+- **C and D were also faster at p50**, by about 0.11 µs compared with A and 0.14 µs compared with B.
+  Every run of C and D was faster than every run of A and B. That is not only the allocation: A and
+  B also keep their open orders in Java's `HashMap`, and C and D use the project's own order table.
+- **Something other than the JVM causes the 0.18 ms maximum of C and D.** It was nearly the same in
+  almost every run, so the cause is probably something regular in Linux. It was far lower on
+  [reserved cores](#linux).
+- **Alignment probably makes A and B create more garbage.** It pads each object to a multiple of 64
+  bytes, and they create several small ones. This was not measured separately.
 
-The run without a warm-up, once per setup:
+The run without a warm-up, once per setup. These were not pinned:
 
 | Setup | p50 (µs) | p99 (µs) | p99.9 (µs) | Max (µs) |
 | --- | ---: | ---: | ---: | ---: |
-| A | 1.085 | 1.395 | 2.147 | 1,719 |
-| B | 0.866 | 2.243 | 5.155 | 995 |
-| C | 0.628 | 1.415 | 4.331 | 600 |
-| D | 0.698 | 1.241 | 1.731 | 597 |
+| A | 0.890 | 1.137 | 2.205 | 2,292 |
+| B | 0.782 | 3.489 | 5.515 | 718 |
+| C | 0.693 | 1.386 | 1.804 | 212 |
+| D | 0.701 | 3.217 | 4.731 | 217 |
 
-Slow messages at the start are a small share of 10 million, so they show mostly at p99.9 and above.
+Compared with the runs that were not pinned but had a warm-up, B's maximum was more than three times
+as high. The others rose by 11 to 22%. Slow messages at the start are a small share of 10 million,
+so p50 did not change. One run each is too few to compare the other percentiles.
 
 ### Tuning
 
-These use setups C and D from the current code. [Pinning](#pinning) and [Wait modes](#wait-modes)
-were measured with the original recorder.
+[Pinning](#pinning) uses the four main setups. The other sections use setups C and D from the
+current code.
 
 #### Pinning
 
-Pinning keeps each thread on its own CPU. Five runs each, with the journal on disk. The pinned
-threads used CPUs `2+3+4+5`, which are four separate cores:
+Pinning keeps each thread on its own CPU. These are the four main setups, five runs each, from the
+same batches as [the table above](#allocation-and-garbage-collection). The setting was `2+3+4+5`,
+which are four separate cores. There is no journal here, so CPU 3 was not used:
 
 | Setup | Pinned | p50 (µs) | Lowest and highest p50 (µs) | p99 (µs) | p99.9 (µs) | Median max (µs) | Highest max (µs) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| C | No | 1.026 | 0.885 to 1.236 | 2.199 | 3.911 | 553 | 21,725 |
-| C | Yes | 0.755 | 0.750 to 0.761 | 1.510 | 2.975 | 585 | 166,199 |
-| D | No | 1.029 | 1.016 to 1.238 | 1.839 | 3.213 | 573 | 626 |
-| D | Yes | 0.827 | 0.788 to 0.831 | 1.317 | 1.677 | 568 | 623 |
+| A | No | 0.892 | 0.759 to 1.087 | 1.243 | 1.726 | 2,057 | 2,200 |
+| A | Yes | 0.761 | 0.759 to 0.764 | 1.060 | 1.487 | 2,361 | 2,499 |
+| B | No | 0.783 | 0.779 to 1.086 | 1.310 | 3.365 | 196 | 208 |
+| B | Yes | 0.787 | 0.781 to 0.789 | 1.299 | 2.755 | 188 | 194 |
+| C | No | 0.695 | 0.646 to 0.910 | 1.602 | 2.111 | 174 | 200 |
+| C | Yes | 0.650 | 0.647 to 0.655 | 1.346 | 1.721 | 177 | 180 |
+| D | No | 0.696 | 0.689 to 0.910 | 1.223 | 1.497 | 178 | 188 |
+| D | Yes | 0.649 | 0.645 to 0.651 | 1.182 | 1.432 | 180 | 244 |
 
-- **Pinning lowered p50 by 20 to 26% and made it steadier.** The threads pass every message from
-  core to core. Without pinning, Linux chooses the cores and can move a thread during a run.
-- **Pinning did not lower the maximum.** The two very high values are probably disk stalls, which
-  the next test looks at.
+- **Pinning made p50 much steadier.** Without it, p50 varied by 0.22 to 0.33 µs from run to run.
+  With it, the runs of each setup were within 0.01 µs. The threads pass every message from core to
+  core. Without pinning, Linux chooses the cores and can move a thread during a run.
+- **It lowered the median p50 of A by 15%, and of C and D by about 7%.** B's did not improve. Its
+  best runs without pinning were as fast as the pinned ones.
+- **p99 and p99.9 were lower with pinning in all four setups**, but p99.9 varied a lot between runs.
+- **Pinning did not lower the maximum.** For B, C and D it hardly changed.
+- **A's pauses were longer with pinning**, in every run: 2.2 to 2.4 ms, against 1.9 to 2.1 ms
+  without. The cause is unknown.
 
 #### Journal
 
@@ -314,10 +339,10 @@ thread notices the next one, and how much CPU time it uses while it waits:
 
 | Mode | While waiting | Who notices the new message | CPU use while waiting | p50 for setup C (µs) |
 | --- | --- | --- | --- | ---: |
-| `busy-spin` | Checks constantly | The thread itself | A full core, always | 0.747 |
-| `yielding` | Keeps checking, but offers its core to other threads between checks | The thread itself | A full core, unless another thread wants it | 1.999 |
-| `sleeping` | Checks, then yields, then takes very short naps between checks | The thread itself | Lower, once it starts napping | 1.989 |
-| `blocking` | Stops completely until it is woken | The generator, which signals the waiting threads | Almost none | 17.567 |
+| `busy-spin` | Checks constantly | The thread itself | A full core, always | 0.755 |
+| `yielding` | Keeps checking, but offers its core to other threads between checks | The thread itself | A full core, unless another thread wants it | 1.983 |
+| `sleeping` | Checks, then yields, then takes very short naps between checks | The thread itself | Lower, once it starts napping | 1.994 |
+| `blocking` | Stops completely until it is woken | The generator, which signals the waiting threads | Almost none | 17.583 |
 
 - **Busy-spin** never offers its core to another thread, so it reacts the fastest. It is only a good
   choice when each thread can have its own core.
@@ -329,33 +354,42 @@ thread notices the next one, and how much CPU time it uses while it waits:
 - **Blocking** is like waiting for a phone call instead of checking for messages. It wastes almost
   no CPU time, but Linux has to wake the thread, which is slow.
 
-The full results are from five runs each, pinned to `2+3+4+5`, with the journal in memory so that
-disk stalls do not hide the differences. The cores were not reserved, because the `nohz_full` part
-of that setup makes calls into Linux slower. That would slow down every mode except `busy-spin`,
-which makes none while it waits. The other modes are also meant for threads that share their cores:
+The full results are from five runs each, pinned to `2+3+4+5`, with aligned objects and the journal
+in memory so that disk stalls do not hide the differences. The cores were not reserved, because the
+`nohz_full` part of that setup makes calls into Linux slower. That would slow down every mode except
+`busy-spin`, which makes none while it waits. The other modes are also meant for threads that share
+their cores:
 
 | Wait mode | Setup | p50 (µs) | p99 (µs) | p99.9 (µs) | Median max (µs) | Highest max (µs) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `busy-spin` | C | 0.747 | 1.477 | 1.878 | 566 | 571 |
-| `busy-spin` | D | 0.794 | 1.323 | 1.602 | 586 | 618 |
-| `yielding` | C | 1.999 | 3.565 | 5.987 | 582 | 599 |
-| `yielding` | D | 2.014 | 3.001 | 3.349 | 566 | 593 |
-| `sleeping` | C | 1.989 | 3.027 | 3.571 | 558 | 582 |
-| `sleeping` | D | 2.015 | 3.039 | 5.107 | 552 | 592 |
-| `blocking` | C | 17.567 | 22.927 | 26.287 | 585 | 3,381 |
-| `blocking` | D | 17.615 | 22.943 | 26.287 | 591 | 3,389 |
+| `busy-spin` | C | 0.755 | 1.456 | 1.838 | 176 | 192 |
+| `busy-spin` | D | 0.753 | 3.249 | 4.347 | 183 | 208 |
+| `yielding` | C | 1.983 | 3.125 | 4.069 | 182 | 192 |
+| `yielding` | D | 1.975 | 2.957 | 3.321 | 179 | 192 |
+| `sleeping` | C | 1.994 | 3.257 | 4.291 | 302 | 353 |
+| `sleeping` | D | 1.975 | 2.971 | 3.453 | 300 | 359 |
+| `blocking` | C | 17.583 | 23.055 | 26.079 | 216 | 1,946 |
+| `blocking` | D | 17.791 | 23.151 | 26.367 | 198 | 219 |
 
-- **Busy-spin is the fastest.** It is the wrong choice without spare cores, or when a few
+- **Busy-spin is the fastest at p50.** It is the wrong choice without spare cores, or when a few
   microseconds do not matter.
+- **The high p99 and p99.9 of busy-spin with setup D do not show that D is slower.** Four of its
+  five runs had a p99 of 2.1 to 3.6 µs, and the other had 1.3. One run of C did the same. This has
+  only happened without [reserved cores](#linux), where the p99 of D was 1.290 µs. The exact cause
+  is unknown.
 - **Yielding adds about 1.2 microseconds to p50**, or about 0.4 for each of the three handler
   threads. The likely reason is that each check for a message now includes a call into Linux.
-- **Sleeping matches yielding, probably because it never gets as far as sleeping.** At about
+- **Sleeping matches yielding at p50, probably because it rarely gets as far as sleeping.** At about
   0.4 microseconds each, its 100 yields take longer than the 10 microseconds between messages. A
   lower rate could give a different result.
+- **Sleeping had a higher maximum than yielding.** All ten of its runs were between 266 and 359 µs,
+  and all ten yielding runs were between 170 and 192. An occasional nap could be the reason, but
+  this was not tested.
 - **Blocking is more than 20 times slower than busy-spin at p50.** Linux has to wake the threads.
   The latency is also longer than the time between messages, so messages overlap.
-- **Two of the ten blocking runs had a maximum of about 3.4 ms.** No other run went above 0.62 ms,
-  but two are too few to say that blocking caused it.
+- **Two of the ten blocking runs had a maximum of 1.8 and 1.9 ms.** The JVM logged no pauses. An
+  earlier batch also had two such runs out of ten, and no other mode went above 1 ms in either
+  batch. Blocking is the likely cause, but four runs are too few to be sure.
 
 #### Rates
 
@@ -515,11 +549,12 @@ Measure setups C and D with the default settings, which are the `bench.` propert
 mvn compile exec:exec
 ```
 
-Results go to `results/`. For the table of setups A to D, check out each tag and run this in both,
-on the same machine:
+Results go to `results/`. For the tables of setups A to D, check out `allocating-baseline-4` and
+then `no-allocation-baseline-4`, and run this in both, on the same machine. Set the alignment flag
+first, as shown under [Tuning runs](#tuning-runs):
 
 ```
-mvn compile exec:exec -Dbench.messages=10000000
+mvn clean compile exec:exec "-Dbench.cpus=none,2+3+4+5" "-Dbench.messages=10000000"
 ```
 
 ### Tuning runs
@@ -527,10 +562,10 @@ mvn compile exec:exec -Dbench.messages=10000000
 `bench.rate`, `bench.wait`, `bench.cpus` and `bench.journalDir` can each be a list. The suite
 measures every combination, so change one or two at a time. The quotes are needed in PowerShell.
 
-Compare the wait modes, with and without pinning:
+Compare the wait modes, with pinned threads and the journal in memory (Linux only):
 
 ```
-mvn compile exec:exec "-Dbench.wait=busy-spin,yielding,sleeping,blocking" "-Dbench.cpus=none,0+2+4+6"
+mvn compile exec:exec "-Dbench.wait=busy-spin,yielding,sleeping,blocking" "-Dbench.cpus=2+3+4+5" "-Dbench.journalDir=/dev/shm"
 ```
 
 Find the highest rate that it can keep up with. High rates need the longer warm-up:
