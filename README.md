@@ -549,6 +549,61 @@ Above 5,000,000 a second, the difference is how many messages were handled:
 - **The runs without the flag all came first**, so a slow change in the machine could have affected
   the comparison. C and D alternated within each batch.
 
+## What surprised me
+
+### The recorder caused most of the delay that it measured
+
+The first results had a maximum of about 0.6 ms for setups C and D, which never pause for garbage
+collection. I looked for the cause in the JVM and in Linux, but most of it was my own recorder. When
+the warm-up ended, it cleared its histogram, and the JVM discarded some of its compiled code. With
+[both fixed](#delays-caused-by-the-recorder), the maximum on reserved cores fell from 559–623 µs to
+37–47 µs. The percentiles barely changed, so only the maximum showed that something was wrong.
+
+### One delay hid another
+
+When I first reserved cores for the program, it seemed to make no difference. In fact it helped a
+lot, but the recorder's delay was longer than the ones it removed. After the fix, the median maximum
+of C and D was 41 and 45 µs on [reserved cores](#linux), and 176 and 183 µs without. It was worth
+investigating why the initial results did not match my expectations. In the end, I got the results
+that I expected, and fixed a bigger problem along the way.
+
+### The slowest message probably comes from a network card
+
+The program does not use the network. Even so, without reserved cores, its slowest message is
+probably caused by [the network card's driver](#the-network-card). About every 2 seconds, the driver
+runs a task that stops a core for about 170 µs. Pinning a thread to a core does not keep Linux's own
+work off it.
+
+### The setup without a garbage collector was slower at first
+
+D's collector does no work at all, but D could handle only about 5.4 million messages a second, and
+C about 6.1 million. The reason was where the objects were in memory, not garbage collection. With
+every object [aligned to a cache line](#memory-alignment), both handled about 6.5 to 6.7 million.
+Changing the collector also changed the memory layout, so I was comparing two things at once.
+
+### Garbage collection barely showed in the percentiles
+
+Setup A paused for up to 2.4 ms, but its p99 of 1.060 µs was the
+[lowest of the four setups](#allocation-and-garbage-collection). It collected only about 16 times in
+each run, so the pauses delayed too few messages to show even at p99.9. The maximum was the only
+number that showed them.
+
+### The journal is cheap until the disk stalls
+
+Writing every message to a [journal](#journal-1) adds only about 0.1 µs to p50. On a hard drive, 7
+of the 20 runs also had a stall of 3.8 to 124 ms. The median p99.9 still looked normal. The typical
+cost of writing to a file says very little about the worst case.
+
+I tested with an old SATA hard drive that I had lying around. A real production system would likely
+use a fast NVMe SSD. If prices ever come down, I will test one.
+
+### The limit is a cliff, not a slope
+
+At 6 million messages a second, about 90% of the limit, p50 was still about 1 µs. At
+[7 million](#rates), just above the limit, it was at least 167,000 µs. Once messages arrive faster
+than the program can handle them, the queue never stops growing, so latency depends on how long the
+run is. The median at 6 million gave little warning that the limit was so close.
+
 ## Running it
 
 Needs JDK 25 and Maven.
