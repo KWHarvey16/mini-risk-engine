@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD;
 
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -62,6 +64,35 @@ class PipelineTest
       Throwable thrown = assertThrows(IllegalStateException.class, pipeline::awaitLast);
       assertInstanceOf(ArrayIndexOutOfBoundsException.class, thrown.getCause());
     }
+  }
+
+  /** The recorder's thread, the last to start, runs on the last CPU in the layout. */
+  @Test
+  void pinsTheHandlerThreads() throws InterruptedException
+  {
+    assumeTrue(CpuPinningTest.isSupported() && Runtime.getRuntime().availableProcessors() >= 4);
+    AtomicInteger cpu = new AtomicInteger(-1);
+    LatencyRecorder recorder = new LatencyRecorder(() -> {
+      cpu.set(CpuPinningTest.currentCpu());
+      return System.nanoTime();
+    }, 0, 1);
+    try (Pipeline pipeline = new Pipeline(new OrderFlow(1), newHandler(), recorder,
+        new CpuLayout(0, 1, 2, 3))) {
+      pipeline.send(0, System.nanoTime());
+      pipeline.awaitLast();
+    }
+
+    assertEquals(3, cpu.get());
+  }
+
+  /** A CPU that does not exist is reported before any message is sent. */
+  @Test
+  void reportsACpuThatDoesNotExist()
+  {
+    LatencyRecorder recorder = new LatencyRecorder(System::nanoTime, 0, 1);
+
+    assertThrows(IllegalStateException.class, () -> new Pipeline(new OrderFlow(1), newHandler(),
+        recorder, new CpuLayout(0, 1, 9_999, 3)));
   }
 
   /** Creates a handler that suits the order flow. */

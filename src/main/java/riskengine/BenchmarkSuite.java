@@ -11,10 +11,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.ToLongFunction;
+import java.util.stream.Stream;
 
 /**
  * Measures every setup several times, each run in its own JVM, and prints a summary. Settings are
- * system properties that start with {@code bench.}; the defaults are in pom.xml.
+ * system properties that start with {@code bench.}; the defaults are in pom.xml. The CPUs
+ * can be a list separated by commas, and every layout is measured with every setup.
  */
 public final class BenchmarkSuite
 {
@@ -37,26 +39,33 @@ public final class BenchmarkSuite
    *
    * @param args not used
    * @throws IOException if a run cannot be started or its result cannot be read
+   * @throws IllegalArgumentException if the CPUs cannot be read
    * @throws InterruptedException if the suite is interrupted
    */
   public static void main(String[] args) throws IOException, InterruptedException
   {
     int runs = Integer.getInteger("bench.runs");
     String warmup = System.getProperty("bench.warmup");
+    // Read before anything runs, so that a mistake in the setting is reported at once.
+    List<CpuLayout> layouts = Stream.of(System.getProperty("bench.cpus").split(",", -1))
+        .map(CpuLayout::parse).toList();
     String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss"));
     Path file = Path.of("results", "baseline_" + time + ".csv");
     Files.createDirectories(file.getParent());
     Files.writeString(file, BenchmarkResult.CSV_HEADER + "\n");
 
-    // Alternate the setups, so that a slow change in the machine affects all of them.
+    // Alternate the setups and layouts, so that a slow change in the machine affects all of them.
     String cpu = cpuName();
     for (int run = 1; run <= runs; run++) {
-      for (String setup : COLLECTOR_FLAGS.keySet()) {
-        startRun(setup, run, warmup, cpu, file);
+      for (CpuLayout cpus : layouts) {
+        for (String setup : COLLECTOR_FLAGS.keySet()) {
+          startRun(setup, cpus, run, warmup, cpu, file);
+        }
       }
     }
+    // Without a warm-up, measure each setup only with the first layout.
     for (String setup : COLLECTOR_FLAGS.keySet()) {
-      startRun(setup, 1, "0", cpu, file);
+      startRun(setup, layouts.getFirst(), 1, "0", cpu, file);
     }
 
     List<String> lines = Files.readAllLines(file);
@@ -67,9 +76,9 @@ public final class BenchmarkSuite
   }
 
   /**
-   * Formats the results as a Markdown table in microseconds, with one row for each setup and
-   * warm-up. Percentiles are the median over the runs. Max latency and max pause are the highest of
-   * all runs, and may come from different runs.
+   * Formats the results as a Markdown table in microseconds, with one row for each setup, CPU
+   * layout and warm-up. Percentiles are the median over the runs. Max latency and max pause are the
+   * highest of all runs, and may come from different runs.
    *
    * @param results the results of every run
    * @return the table
@@ -78,14 +87,15 @@ public final class BenchmarkSuite
   {
     Map<String, List<BenchmarkResult>> groups = new LinkedHashMap<>();
     for (BenchmarkResult result : results) {
-      String name = result.setup() + (result.warmup() == 0 ? ", no warm-up" : "");
+      String name = result.setup() + (result.warmup() == 0 ? ", no warm-up" : "")
+          + " | " + result.cpus();
       groups.computeIfAbsent(name, key -> new ArrayList<>()).add(result);
     }
 
     StringBuilder table = new StringBuilder();
     table.append(
-        "| Setup | Runs | p50 (us) | p99 (us) | p99.9 (us) | max (us) | max pause (us) |\n");
-    table.append("| --- | --- | --- | --- | --- | --- | --- |\n");
+        "| Setup | CPUs | Runs | p50 (us) | p99 (us) | p99.9 (us) | max (us) | max pause (us) |\n");
+    table.append("| --- | --- | --- | --- | --- | --- | --- | --- |\n");
     groups.forEach((name, group) -> {
       long max = group.stream().mapToLong(BenchmarkResult::max).max().orElseThrow();
       long maxPause = group.stream().mapToLong(BenchmarkResult::maxPause).max().orElseThrow();
@@ -115,6 +125,7 @@ public final class BenchmarkSuite
    * next to the results file.
    *
    * @param setup the setup's letter
+   * @param cpus where the threads run
    * @param run which repetition this is
    * @param warmup messages to discard before measuring
    * @param cpu processor name, to store with the result
@@ -123,23 +134,27 @@ public final class BenchmarkSuite
    * @throws InterruptedException if the suite is interrupted
    * @throws IllegalStateException if the run fails
    */
-  private static void startRun(String setup, int run, String warmup, String cpu, Path file)
-      throws IOException, InterruptedException
+  private static void startRun(String setup, CpuLayout cpus, int run, String warmup, String cpu,
+      Path file) throws IOException, InterruptedException
   {
-    System.out.println("Setup " + setup + ", run " + run + ", warm-up " + warmup);
+    System.out.println(
+        "Setup " + setup + ", CPUs " + cpus.label() + ", run " + run + ", warm-up " + warmup);
     String heap = System.getProperty("bench.heap");
     String name = file.getFileName().toString().replace(".csv", "");
     Path pauseLog = file.resolveSibling(
-        name + "_" + setup + run + (warmup.equals("0") ? "_cold" : "") + ".log");
+        name + "_" + setup + "_" + cpus.label() + "_" + run
+            + (warmup.equals("0") ? "_cold" : "") + ".log");
 
     List<String> command = new ArrayList<>();
     command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
     command.addAll(List.of(COLLECTOR_FLAGS.get(setup), "-Xms" + heap, "-Xmx" + heap,
         "-XX:+AlwaysPreTouch"));
     command.addAll(PauseLog.flags(pauseLog));
+    command.add("--enable-native-access=ALL-UNNAMED"); // Pinning calls the operating system.
     command.addAll(List.of("-Dbench.cpu=" + cpu, "-cp", System.getProperty("java.class.path"),
         BenchmarkRun.class.getName(), setup, String.valueOf(run), System.getProperty("bench.rate"),
-        warmup, System.getProperty("bench.messages"), file.toString(), pauseLog.toString()));
+        warmup, System.getProperty("bench.messages"), file.toString(), pauseLog.toString(),
+        cpus.label()));
     int exitCode = new ProcessBuilder(command).inheritIO().start().waitFor();
     if (exitCode != 0) {
       throw new IllegalStateException("the run failed with exit code " + exitCode);

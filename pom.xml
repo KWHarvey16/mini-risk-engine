@@ -18,6 +18,9 @@
 
     <!-- Benchmark settings. Change one with, for example, "-Dbench.rate=200000". -->
     <bench.rate>100000</bench.rate>
+    <!-- "none", or the CPUs of the generator, journal, risk handler and recorder: 0+2+4+6. There is
+         no journal here, so the second one is not used. Can be a list: "none,0+2+4+6". -->
+    <bench.cpus>none</bench.cpus>
     <bench.warmup>1000000</bench.warmup>
     <bench.messages>3000000</bench.messages>
     <bench.runs>5</bench.runs>
@@ -54,6 +57,10 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <version>3.7.0</version>
+        <configuration>
+          <!-- Pinning a thread calls the operating system, which Java otherwise warns about. -->
+          <argLine>--enable-native-access=ALL-UNNAMED</argLine>
+        </configuration>
       </plugin>
       <!-- Benchmarks: "mvn compile exec:exec". -->
       <plugin>
@@ -66,6 +73,7 @@
             <argument>-classpath</argument>
             <classpath/>
             <argument>-Dbench.rate=${bench.rate}</argument>
+            <argument>-Dbench.cpus=${bench.cpus}</argument>
             <argument>-Dbench.warmup=${bench.warmup}</argument>
             <argument>-Dbench.messages=${bench.messages}</argument>
             <argument>-Dbench.runs=${bench.runs}</argument>
