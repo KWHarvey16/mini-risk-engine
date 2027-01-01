@@ -25,7 +25,7 @@ public final class BenchmarkRun
    * Runs the benchmark once and appends the result to a file.
    *
    * @param args setup, run number, rate, warm-up messages, measured messages, results file, pause
-   *        log
+   *        log, CPU layout
    * @throws IOException if the result cannot be written
    * @throws InterruptedException if the run is interrupted
    */
@@ -38,18 +38,22 @@ public final class BenchmarkRun
     long messages = Long.parseLong(args[4]);
     Path file = Path.of(args[5]);
     Path pauseLog = Path.of(args[6]);
+    CpuLayout cpus = CpuLayout.parse(args[7]);
 
     LatencyRecorder recorder = new LatencyRecorder(System::nanoTime, warmup, messages);
     RiskHandler riskHandler = new RiskHandler(OrderFlow.limits(), OrderFlow.SYMBOLS,
         OrderFlow.MAX_OPEN_ORDERS);
-    try (Pipeline pipeline = new Pipeline(new OrderFlow(SEED), riskHandler, recorder)) {
+    try (Pipeline pipeline = new Pipeline(new OrderFlow(SEED), riskHandler, recorder, cpus)) {
+      // This thread sends the messages. It is pinned last, because on Linux the threads that a
+      // pinned thread starts are pinned too.
+      CpuLayout.pinCurrentThread(cpus.generator());
       new Generator(rate, System::nanoTime, pipeline::send).run(warmup + messages);
       pipeline.awaitLast();
     }
 
     long maxPause = PauseLog.longestPause(pauseLog, recorder.measuredFrom(), System.nanoTime());
     Histogram latency = recorder.histogram();
-    BenchmarkResult result = new BenchmarkResult(setup, run, rate, warmup, messages,
+    BenchmarkResult result = new BenchmarkResult(setup, run, rate, cpus.label(), warmup, messages,
         recorder.accepted(), recorder.rejected(), latency.getValueAtPercentile(50),
         latency.getValueAtPercentile(99), latency.getValueAtPercentile(99.9),
         latency.getMaxValue(), maxPause, collections(), System.getProperty("bench.cpu", "unknown"),
