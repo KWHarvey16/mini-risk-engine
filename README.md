@@ -104,7 +104,8 @@ microseconds (µs), and the [results](#results) have the full measurements.
   and 45 µs with reserved cores, and 176 and 183 µs without. p99 was also steadier: it went above
   2 µs in 23 of 100 pinned runs without reserved cores, and in none of 94 with them. These counts
   cover every busy-spin run of C and D at 100,000 messages a second since the journal was added,
-  including older batches with the original recorder.
+  including older batches with the original recorder. Much of the difference in the maximum probably
+  comes from [the network card's driver](#the-network-card).
 - **A fixed clock speed.** The CPU governor was set to `performance`, so the cores do not slow down
   between messages.
 
@@ -145,6 +146,21 @@ These are runs with the journal in memory, pinned threads and reserved cores:
 The percentiles barely changed, because few messages were delayed. What remains has not been fully
 explained. With the program not running, the reserved cores still stopped for 12 to 30 µs every few
 seconds. Most of those stops came at the exact rhythm of Linux's check of the processor's clock.
+
+### The network card
+
+Without reserved cores, the median maximum of C and D was about 180 µs, even with the corrected
+recorder. To find out why, `tools/StallProbe.java` read the clock in a loop on the four pinned CPUs,
+without running the program, while Linux recorded its background tasks.
+
+In 20 seconds there were ten stops longer than 50 µs, and each lasted 168 to 182 µs. All ten matched
+a run of `igb_watchdog_task`, which took 155 to 164 µs. It belongs to the driver of the network
+card, and checks the connection and updates the card's statistics about every 2 seconds.
+
+The task moves between CPUs, so over a run of 100 seconds it is likely to interrupt one of the
+program's threads at least once. Pinning does not prevent that. On reserved cores, the longest stop
+was 30 µs. The task was recorded with the probe, not during a benchmark, so it is the likely cause
+of the maximum, not a proven one.
 
 ## Results
 
@@ -250,9 +266,9 @@ runs that were not pinned:
 - **C and D were also faster at p50**, by about 0.11 µs compared with A and 0.14 µs compared with B.
   Every run of C and D was faster than every run of A and B. That is not only the allocation: A and
   B also keep their open orders in Java's `HashMap`, and C and D use the project's own order table.
-- **Something other than the JVM causes the 0.18 ms maximum of C and D.** It was nearly the same in
-  almost every run, so the cause is probably something regular in Linux. It was far lower on
-  [reserved cores](#linux).
+- **The network card's driver probably causes the 0.18 ms maximum of C and D.** About every 2
+  seconds, Linux runs a task that checks the card, and it [stops a core for about
+  0.17 ms](#the-network-card). The maximum was far lower on [reserved cores](#linux).
 - **Alignment probably makes A and B create more garbage.** It pads each object to a multiple of 64
   bytes, and they create several small ones. This was not measured separately.
 
