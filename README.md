@@ -330,7 +330,9 @@ thread notices the next one, and how much CPU time it uses while it waits:
   no CPU time, but Linux has to wake the thread, which is slow.
 
 The full results are from five runs each, pinned to `2+3+4+5`, with the journal in memory so that
-disk stalls do not hide the differences:
+disk stalls do not hide the differences. The cores were not reserved, because the `nohz_full` part
+of that setup makes calls into Linux slower. That would slow down every mode except `busy-spin`,
+which makes none while it waits. The other modes are also meant for threads that share their cores:
 
 | Wait mode | Setup | p50 (µs) | p99 (µs) | p99.9 (µs) | Median max (µs) | Highest max (µs) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -364,7 +366,7 @@ heap for both setups.
 **The warm-up was 1,000,000 messages for rates up to 1,000,000 a second, and 10,000,000 messages for
 rates of 2,000,000 and above.** Every run then measured 10,000,000 messages.
 
-These are the rates that it kept up with:
+It kept up with every rate up to 6,000,000 a second, but not with 7,000,000 or more:
 
 | Messages a second | Setup | p50 (µs) | p99 (µs) | p99.9 (µs) | Median max (µs) | Highest max (µs) |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: |
@@ -386,13 +388,38 @@ These are the rates that it kept up with:
 | 5,000,000 | D | 0.919 | 1.947 | 2.683 | 30 | 52 |
 | 6,000,000 | C | 0.991 | 2.991 | 4.803 | 15 | 55 |
 | 6,000,000 | D | 0.982 | 2.305 | 3.295 | 28 | 49 |
+| 7,000,000 | C | 167,379 | 195,559 | 196,084 | 196,084 | 261,620 |
+| 7,000,000 | D | 214,565 | 259,260 | 260,047 | 260,178 | 349,176 |
+| 8,000,000 | C | 469,500 | 600,834 | 602,931 | 603,455 | 603,980 |
+| 8,000,000 | D | 489,161 | 623,903 | 626,000 | 626,524 | 689,439 |
+| 10,000,000 | C | 812,646 | 1,051,722 | 1,055,916 | 1,056,440 | 1,098,908 |
+| 10,000,000 | D | 888,144 | 1,158,676 | 1,163,919 | 1,163,919 | 1,174,405 |
 
 Above its limit, a setup falls further behind with every message. The latency then depends mostly on
-how long the run is, so this table shows how many messages were handled a second instead. That is
-worked out from how much the delay grew over the second half of the measured messages:
+how long the run is, so the last six rows do not show how fast a message is handled. This table
+shows how many messages were handled a second instead. That is worked out from how much the delay
+grew over the second half of the measured messages:
 
 | Messages sent a second | Setup | Handled a second (median) | Lowest and highest run | Median max (ms) |
 | ---: | --- | ---: | ---: | ---: |
+| 100,000 | C | 100,000 | 100,000 to 100,000 | 0.04 |
+| 100,000 | D | 100,000 | 100,000 to 100,000 | 0.05 |
+| 200,000 | C | 200,000 | 200,000 to 200,000 | 0.03 |
+| 200,000 | D | 200,000 | 200,000 to 200,000 | 0.02 |
+| 500,000 | C | 500,000 | 500,000 to 500,000 | 0.03 |
+| 500,000 | D | 500,000 | 500,000 to 500,000 | 0.03 |
+| 1,000,000 | C | 1,000,000 | 1,000,000 to 1,000,000 | 0.04 |
+| 1,000,000 | D | 1,000,000 | 1,000,000 to 1,000,000 | 0.04 |
+| 2,000,000 | C | 2,000,000 | 2,000,000 to 2,000,000 | 0.03 |
+| 2,000,000 | D | 2,000,000 | 2,000,000 to 2,000,000 | 0.03 |
+| 3,000,000 | C | 3,000,000 | 3,000,000 to 3,000,000 | 0.03 |
+| 3,000,000 | D | 3,000,000 | 3,000,000 to 3,000,000 | 0.04 |
+| 4,000,000 | C | 4,000,000 | 4,000,000 to 4,000,000 | 0.04 |
+| 4,000,000 | D | 4,000,000 | 4,000,000 to 4,000,000 | 0.04 |
+| 5,000,000 | C | 5,000,000 | 5,000,000 to 5,000,000 | 0.03 |
+| 5,000,000 | D | 5,000,000 | 5,000,000 to 5,000,000 | 0.03 |
+| 6,000,000 | C | 6,000,000 | 6,000,000 to 6,000,000 | 0.02 |
+| 6,000,000 | D | 6,000,000 | 6,000,000 to 6,000,000 | 0.03 |
 | 7,000,000 | C | 6,730,000 | 6,600,000 to 6,750,000 | 196 |
 | 7,000,000 | D | 6,570,000 | 6,410,000 to 6,590,000 | 260 |
 | 8,000,000 | C | 6,610,000 | 6,580,000 to 6,920,000 | 603 |
