@@ -9,6 +9,12 @@ import org.HdrHistogram.Histogram;
 /**
  * The last handler: records how long after its intended time each message was finished. Only the
  * handler's own thread may touch the results until {@link #awaitLast} has returned true.
+ *
+ * <p>Nothing special may happen when the warm-up ends, because any delay there would count as
+ * latency for the first measured messages. So the warm-up has its own set of results, and each
+ * message picks its set by arithmetic. Clearing the results instead takes about half a millisecond.
+ * An {@code if} that is first true at that point also costs time, because Java leaves such a branch
+ * out of the compiled code and has to compile the method again.
  */
 public final class LatencyRecorder implements EventHandler<OrderEvent>
 {
@@ -16,8 +22,12 @@ public final class LatencyRecorder implements EventHandler<OrderEvent>
   /** The longest latency that can be recorded: one hour. */
   private static final long MAX_LATENCY_NANOS = TimeUnit.HOURS.toNanos(1);
 
+  /** Index of the measured results in the arrays below. The warm-up's results are at index 0. */
+  private static final int MEASURED = 1;
+
   /** Latencies in nanoseconds, accurate to three significant digits. */
-  private final Histogram histogram = new Histogram(MAX_LATENCY_NANOS, 3);
+  private final Histogram[] histograms = { new Histogram(MAX_LATENCY_NANOS, 3),
+      new Histogram(MAX_LATENCY_NANOS, 3) };
 
   /** Opened when the last message has been recorded. */
   private final CountDownLatch done = new CountDownLatch(1);
@@ -31,14 +41,14 @@ public final class LatencyRecorder implements EventHandler<OrderEvent>
   /** Sequence of the last message. */
   private final long lastSequence;
 
-  /** When the first message after the warm-up was due. */
-  private long measuredFrom;
+  /** When the first message was due. */
+  private final long[] firstDue = { Long.MAX_VALUE, Long.MAX_VALUE };
 
-  /** Messages accepted since the warm-up. */
-  private long accepted;
+  /** Messages accepted. */
+  private final long[] accepted = new long[2];
 
-  /** Messages rejected since the warm-up. */
-  private long rejected;
+  /** Messages rejected. */
+  private final long[] rejected = new long[2];
 
   /**
    * Creates a recorder for one run.
@@ -57,20 +67,16 @@ public final class LatencyRecorder implements EventHandler<OrderEvent>
   @Override
   public void onEvent(OrderEvent event, long ringSequence, boolean endOfBatch)
   {
-    if (event.sequence == warmupMessages) {
-      // Everything so far was recorded only to warm up this code.
-      histogram.reset();
-      measuredFrom = event.intendedTime;
-      accepted = 0;
-      rejected = 0;
-    }
+    // The sign bit of the difference: 0 during the warm-up and 1 after it.
+    int part = (int) ((warmupMessages - 1 - event.sequence) >>> 63);
 
-    histogram.recordValue(clock.getAsLong() - event.intendedTime);
+    histograms[part].recordValue(clock.getAsLong() - event.intendedTime);
+    firstDue[part] = Math.min(firstDue[part], event.intendedTime);
     if (event.result == OrderEvent.RESULT_ACCEPT) {
-      accepted++;
+      accepted[part]++;
     }
     else {
-      rejected++;
+      rejected[part]++;
     }
 
     if (event.sequence == lastSequence) {
@@ -97,7 +103,7 @@ public final class LatencyRecorder implements EventHandler<OrderEvent>
    */
   public Histogram histogram()
   {
-    return histogram;
+    return histograms[MEASURED];
   }
 
   /**
@@ -107,7 +113,7 @@ public final class LatencyRecorder implements EventHandler<OrderEvent>
    */
   public long measuredFrom()
   {
-    return measuredFrom;
+    return firstDue[MEASURED];
   }
 
   /**
@@ -117,7 +123,7 @@ public final class LatencyRecorder implements EventHandler<OrderEvent>
    */
   public long accepted()
   {
-    return accepted;
+    return accepted[MEASURED];
   }
 
   /**
@@ -127,6 +133,6 @@ public final class LatencyRecorder implements EventHandler<OrderEvent>
    */
   public long rejected()
   {
-    return rejected;
+    return rejected[MEASURED];
   }
 }
