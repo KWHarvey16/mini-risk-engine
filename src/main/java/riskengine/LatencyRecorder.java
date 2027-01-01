@@ -25,6 +25,9 @@ public final class LatencyRecorder implements EventHandler<OrderEvent>
   /** Index of the measured results in the arrays below. The warm-up's results are at index 0. */
   private static final int MEASURED = 1;
 
+  /** How many rising and how many falling values are recorded before the run. */
+  private static final int TRAINING_VALUES = 50_000;
+
   /** Latencies in nanoseconds, accurate to three significant digits. */
   private final Histogram[] histograms = { new Histogram(MAX_LATENCY_NANOS, 3),
       new Histogram(MAX_LATENCY_NANOS, 3) };
@@ -62,6 +65,24 @@ public final class LatencyRecorder implements EventHandler<OrderEvent>
     this.clock = clock;
     this.warmupMessages = warmupMessages;
     lastSequence = warmupMessages + measuredMessages - 1;
+    if (warmupMessages > 0) {
+      trainHistogram();
+    }
+  }
+
+  /**
+   * Shows Java that new highest and lowest values are normal, by recording some in the warm-up's
+   * histogram. The first message of a run is very late, so the warm-up may never set a new highest
+   * value after it. Java would then leave that branch out of the compiled code. The first measured
+   * message always needs it, and would delay the next ones while Java goes back to slower code.
+   */
+  private void trainHistogram()
+  {
+    long middle = TimeUnit.MILLISECONDS.toNanos(1);
+    for (int i = 0; i < TRAINING_VALUES; i++) {
+      histograms[0].recordValue(middle + i);
+      histograms[0].recordValue(middle - i);
+    }
   }
 
   @Override
