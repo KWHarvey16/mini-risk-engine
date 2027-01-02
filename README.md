@@ -24,6 +24,8 @@ message: allocating nothing, and reserving CPU cores for the program.
 - **The limit was about 6.5 to 6.7 million messages a second.** Above that, messages arrive faster
   than they can be handled, and the delay keeps growing.
 - **A journal on a hard drive was not as steady.** 7 of 20 runs stalled for 3.8 to 124 ms.
+- **Sending orders from a second process costs little.** A [round trip over Aeron](#two-processes)
+  took 0.85 µs at p50, against 0.67 µs one way in a single process, both without a journal.
 
 Each row is from five or ten runs of 10 million messages. See the [full results](#results) and
 [what surprised me](#what-surprised-me).
@@ -64,7 +66,8 @@ processes talk through shared memory with Aeron:
 This latency is a round trip: from when an order should have been sent to when its reply arrives.
 Both times come from the clock of the generator's process.
 
-There are no results for this yet.
+With a core for each busy thread, this took about 0.2 µs longer than one process for a typical
+message. See the [results](#two-processes-over-aeron).
 
 ## Low-latency design
 
@@ -217,15 +220,18 @@ microseconds, except in the [Rates](#rates) section. They are all from one physi
 | Heap | 256 MB. For setup D, 256 MB in Rates and Memory alignment, and 64 MB elsewhere |
 | JVM flags | `-Xms` equal to `-Xmx`, `-XX:+AlwaysPreTouch`, the collector, and `-XX:ObjectAlignmentInBytes=64` except where noted |
 
-The results are in two groups, which are not directly comparable:
+The results are in three groups, which are not directly comparable:
 
 - **The four main setups, [Pinning](#pinning) and [Wait modes](#wait-modes)** were measured without
   reserved cores.
 - **[Journal](#journal-1), [Rates](#rates) and [Memory alignment](#memory-alignment)** were measured
   on reserved cores (`isolcpus=2-5,8-11 nohz_full=2-5,8-11 rcu_nocbs=2-5,8-11
   irqaffinity=0-1,6-7`).
+- **[Two processes over Aeron](#two-processes-over-aeron)** was measured with one more reserved core
+  (`isolcpus=1-5,7-11 nohz_full=1-5,7-11 rcu_nocbs=1-5,7-11 irqaffinity=0,6`). It has its own runs
+  with one process to compare with.
 
-Both groups use the corrected recorder. Objects were aligned, except in the runs that show what
+All three groups use the corrected recorder. Objects were aligned, except in the runs that show what
 alignment does.
 
 Every time in the tables is in microseconds (µs). 1,000 µs is 1 millisecond (ms), and 1,000,000 µs
@@ -588,6 +594,60 @@ Above 5,000,000 a second, the difference is how many messages were handled:
 - **The runs without the flag all came first**, so a slow change in the machine could have affected
   the comparison. C and D alternated within each batch.
 
+### Two processes over Aeron
+
+Here the generator has [a process of its own](#two-processes), and latency is the round trip: from
+when an order should have been sent to when its reply arrives. The rows with one process are the
+usual latency, which runs one way from the generator to the recorder. They were measured again on
+the same day with the same boot options.
+
+Five runs each, on reserved cores, with the order receiver, journal, risk handler and reply sender
+on cores 2 to 5. The generator and the reply receiver were placed in two ways:
+
+- **Shared core:** both on core 1, as its two logical CPUs (`1+7`). With the journal there are six
+  busy threads, so this leaves core 0 for Linux and the JVMs' other threads.
+- **Separate cores:** on cores 1 and 3 (`1+3`). This is possible only without the journal, which
+  would use core 3.
+
+| Journal | Version | Setup | p50 (µs) | p99 (µs) | p99.9 (µs) | Median max (µs) | Highest max (µs) |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| None | One process | C | 0.669 | 1.364 | 1.704 | 21 | 22 |
+| None | One process | D | 0.637 | 1.175 | 1.413 | 23 | 28 |
+| None | Aeron, separate cores | C | 0.852 | 1.538 | 1.883 | 32 | 54 |
+| None | Aeron, separate cores | D | 0.867 | 1.420 | 1.669 | 29 | 33 |
+| None | Aeron, shared core | C | 0.992 | 1.670 | 2.018 | 34 | 4,911 |
+| None | Aeron, shared core | D | 1.004 | 1.584 | 1.869 | 32 | 35 |
+| Memory (`/dev/shm`) | One process | C | 0.767 | 1.433 | 1.773 | 45 | 50 |
+| Memory (`/dev/shm`) | One process | D | 0.762 | 1.303 | 1.542 | 42 | 46 |
+| Memory (`/dev/shm`) | Aeron, shared core | C | 1.116 | 1.838 | 2.207 | 47 | 67 |
+| Memory (`/dev/shm`) | Aeron, shared core | D | 1.111 | 1.643 | 1.856 | 48 | 51 |
+
+- **The second process added about 0.2 µs to p50** when each busy thread had its own core. That
+  covers two more trips between threads, through shared memory: the order in and the reply out.
+- **Sharing a core added about 0.14 µs more.** The reply receiver also moved to the other group of
+  cores, which has its own L3 cache, so sharing may not be the whole reason.
+- **The slowest messages changed little.** Apart from one run, explained below, the maximum of every
+  Aeron run with a warm-up was 67 µs or less.
+- **The journal cost about the same in both versions**, 0.10 to 0.13 µs at p50.
+- **Runs without a warm-up were much worse with Aeron.** Their maximums were 2.6 to 7.7 ms, against
+  0.14 ms with one process. Garbage collection explains part of that for C, but D never collects.
+  One run each is too few to say more.
+
+#### A garbage collection with no garbage from the messages
+
+The maximum of 4,911 µs was a G1 pause of 4,767 µs in the engine's process. In setup C, both JVMs
+collected once in every Aeron run. With a warm-up, it almost always happened before the measuring
+started. In this one run, the engine's collection came 46 seconds after its JVM started.
+
+Handling messages did not cause it. Setup D's engine used only about 16 MB in a whole run of 11
+million messages, most of it while starting. G1 collected when its space for new objects held
+about 14 MB. So the likely explanation is that starting Aeron almost fills that space, and the JVM's
+background threads slowly fill the rest. With one process, less is created at the start, and G1
+never collected.
+
+Allocating nothing for each message is therefore not enough to rule out a pause. What is left from
+starting the program counts too. A larger heap should avoid it, but that has not been measured yet.
+
 ## What surprised me
 
 ### The recorder caused most of the delay that it measured
@@ -716,11 +776,21 @@ Measure the round trip between two processes:
 mvn compile exec:exec "-Dbench.transport=aeron"
 ```
 
-There are six busy threads with the journal, and five without it. `bench.cpus` has the engine's four:
-the order receiver, journal, risk handler and reply sender. `bench.clientCpus` has the generator and
-the reply receiver, for example `"-Dbench.cpus=2+3+4+5" "-Dbench.clientCpus=0+1"`. `bench.wait`
-applies only to the journal, risk handler and reply sender. The other threads always busy-spin. The
-results files start with `aeron_`.
+There are six busy threads with the journal, and five without it. `bench.cpus` has the engine's
+four: the order receiver, journal, risk handler and reply sender. `bench.clientCpus` has the
+generator and the reply receiver, for example `"-Dbench.cpus=2+3+4+5" "-Dbench.clientCpus=1+7"`.
+`bench.wait` applies only to the journal, risk handler and reply sender. The other threads always
+busy-spin. The results files start with `aeron_`.
+
+These are the commands behind the [results](#two-processes-over-aeron), with the alignment flag set:
+
+```
+mvn compile exec:exec "-Dbench.transport=aeron" "-Dbench.cpus=2+3+4+5" "-Dbench.clientCpus=1+7" "-Dbench.journalDir=none,/dev/shm"
+mvn compile exec:exec "-Dbench.transport=aeron" "-Dbench.cpus=2+9+4+5" "-Dbench.clientCpus=1+3" "-Dbench.journalDir=none"
+mvn compile exec:exec "-Dbench.cpus=2+3+4+5" "-Dbench.journalDir=none,/dev/shm"
+```
+
+In the second one, CPU 9 is for the journal's thread, which does not exist without a journal.
 
 Aeron uses an internal class of the JDK, so it needs the JVM flag
 `--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED`. The suite and `mvn verify` add it.
