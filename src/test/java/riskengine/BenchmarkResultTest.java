@@ -1,11 +1,14 @@
 package riskengine;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Tests how benchmark results are stored and summarized. */
 class BenchmarkResultTest
@@ -59,7 +62,7 @@ class BenchmarkResultTest
   @Test
   void variantsAreEveryCombination()
   {
-    List<BenchmarkSuite.Variant> variants = BenchmarkSuite.variants("1000,2000",
+    List<BenchmarkSuite.Variant> variants = BenchmarkSuite.variants("C,D", "1000,2000",
         "busy-spin,sleeping,blocking", "none,0+2+4+6", "results,/dev/shm");
 
     assertEquals(2 * 2 * 3 * 2 * 2, variants.size());
@@ -70,6 +73,25 @@ class BenchmarkResultTest
             new BenchmarkSuite.Variant("D", 1_000, WaitMode.BUSY_SPIN, CpuLayout.UNPINNED,
                 "results")),
         variants.subList(0, 2));
+  }
+
+  /** Only the chosen setups are measured. */
+  @Test
+  void variantsCanHaveOneSetup()
+  {
+    List<BenchmarkSuite.Variant> variants = BenchmarkSuite.variants("D", "1000,2000", "busy-spin",
+        "none", "none");
+
+    assertEquals(List.of("D", "D"), variants.stream().map(BenchmarkSuite.Variant::setup).toList());
+  }
+
+  /** A setup that this code cannot measure is reported. */
+  @ParameterizedTest
+  @ValueSource(strings = { "", "A", "d", "C,", "C, D" })
+  void rejectsAnUnknownSetup(String setups)
+  {
+    assertThrows(IllegalArgumentException.class,
+        () -> BenchmarkSuite.variants(setups, "1000", "busy-spin", "none", "none"));
   }
 
   /** Creates a result whose percentiles are all the same. */

@@ -6,7 +6,7 @@ A learning project in low-latency Java. Read private/SPEC.md (not in Git) before
 
 ## Scope
 
-- Work on one milestone at a time. Current: **milestone 5**. Do not start the next one
+- Work on one milestone at a time. Current: **milestone 6**. Do not start the next one
   or add its dependencies until told to.
 - Write everything from general knowledge. Never use any employer's code, message
   formats or internal design details.
@@ -56,8 +56,9 @@ A learning project in low-latency Java. Read private/SPEC.md (not in Git) before
   could finish even though the hot path allocates.
 - `OrderFlow` allocates nothing, so that garbage comes only from the code being measured.
 - Every run has its own JVM, and the variants alternate.
-- `bench.rate`, `bench.wait`, `bench.cpus` and `bench.journalDir` can be lists separated by commas.
-  Every combination is measured. The defaults, `busy-spin`, `none` and `results`, are what
+- `bench.setups`, `bench.rate`, `bench.wait`, `bench.cpus` and `bench.journalDir` can be lists
+  separated by commas. Every combination is measured. `bench.setups` is `C,D` by default. The other
+  defaults, `busy-spin`, `none` and `results`, are what
   milestones 2 to 4 used.
 - `bench.jfr=true` adds a Flight Recorder file to each run. Those runs explain results and are never
   used as results. Their files start with `jfr_`.
@@ -67,6 +68,23 @@ A learning project in low-latency Java. Read private/SPEC.md (not in Git) before
   results.
 - Each JVM logs its pauses next to the results file. A max latency far above `max_pause_ns` came
   from outside the JVM.
+
+## Round trip (Aeron)
+
+- Code that uses Aeron goes in the package `riskengine.aeron`. Only `BenchmarkSuite` refers to it from
+  `riskengine`, to start `RoundTripRun`.
+- `bench.transport=aeron` puts the generator in a process of its own. `RoundTripRun` has the
+  generator, the reply receiver and the media driver, and starts `EngineProcess` with the same JVM
+  flags. Results start with `aeron_`.
+- Latency runs from the intended time to when the reply is received. Only the generator's process
+  reads the clock for it. It is not comparable with a one-way latency from `bench.transport=ring`.
+- `bench.cpus` then has the engine's order receiver, journal, risk handler and reply sender.
+  `bench.clientCpus` has the generator and the reply receiver. The Aeron threads always busy-spin;
+  `bench.wait` is only for the ring buffer's handlers.
+- Aeron needs `--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED`. The suite and the unit tests
+  add it.
+- Aeron only prints an exception that a message handler throws. Receive with `AeronLink.receive`,
+  which makes it fail the run.
 
 ## Journal
 

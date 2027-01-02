@@ -1,34 +1,20 @@
 package riskengine;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD;
+import static riskengine.Allocations.MESSAGES;
+import static riskengine.Allocations.ROUNDS;
+import static riskengine.Allocations.assertAllocatesNothing;
 
-import com.sun.management.ThreadMXBean;
 import java.io.IOException;
-import java.lang.management.ManagementFactory;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
-/**
- * Checks that the hot path allocates nothing, by asking the JVM how many bytes the test's thread
- * has allocated. The JVM itself allocates a little the first time that code runs, so each check
- * runs the code for several rounds and needs one round with no allocation at all. Code that
- * allocates for every message allocates in every round, and always fails.
- */
+/** Checks that the hot path allocates nothing. {@link Allocations} explains how. */
 @Timeout(value = 30, threadMode = SEPARATE_THREAD)
 class AllocationTest
 {
-
-  /** Enough messages to fill the order table and reuse every slot of the ring buffer. */
-  private static final int MESSAGES = 200_000;
-
-  /** Most rounds before a check fails. The JVM's own allocation is over after one or two. */
-  private static final int ROUNDS = 5;
-
-  /** Counts the bytes that each thread allocates. */
-  private static final ThreadMXBean THREADS = (ThreadMXBean) ManagementFactory.getThreadMXBean();
 
   /** Holds the journal. */
   @TempDir
@@ -107,19 +93,6 @@ class AllocationTest
         }
       });
     }
-  }
-
-  /** Runs the code until a round allocates nothing on this thread, and fails if none does. */
-  private static void assertAllocatesNothing(Runnable code)
-  {
-    long least = Long.MAX_VALUE;
-    for (int round = 0; round < ROUNDS && least > 0; round++) {
-      long before = THREADS.getCurrentThreadAllocatedBytes();
-      code.run();
-      least = Math.min(least, THREADS.getCurrentThreadAllocatedBytes() - before);
-    }
-
-    assertEquals(0, least, "bytes allocated for " + MESSAGES + " messages, in the best round");
   }
 
   /** Creates a journal with room for every round. */

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.lang.ProcessBuilder.Redirect;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -62,10 +63,11 @@ class JournalCrashTest
   /** Runs {@link Victim} in a new JVM, and kills it once the last handler has seen the messages. */
   private static void runAndKill(Path file, long processed) throws IOException, InterruptedException
   {
+    // Errors are kept apart because Java prints a note there if JDK_JAVA_OPTIONS is set.
     Process process = new ProcessBuilder(
         Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp",
         System.getProperty("java.class.path"), Victim.class.getName(), file.toString(),
-        String.valueOf(processed)).redirectErrorStream(true).start();
+        String.valueOf(processed)).redirectError(Redirect.INHERIT).start();
     try (BufferedReader output = process.inputReader()) {
       assertEquals(READY, output.readLine());
     }
