@@ -1,6 +1,5 @@
 package riskengine;
 
-import com.lmax.disruptor.EventHandler;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
@@ -16,7 +15,7 @@ import org.HdrHistogram.Histogram;
  * An {@code if} that is first true at that point also costs time, because Java leaves such a branch
  * out of the compiled code and has to compile the method again.
  */
-public final class LatencyRecorder implements EventHandler<OrderEvent>
+public final class LatencyRecorder implements LastHandler
 {
 
   /** The longest latency that can be recorded: one hour. */
@@ -105,13 +104,7 @@ public final class LatencyRecorder implements EventHandler<OrderEvent>
     }
   }
 
-  /**
-   * Waits for the last message to be recorded.
-   *
-   * @param timeoutMillis how long to wait
-   * @return whether the last message has been recorded
-   * @throws InterruptedException if the thread is interrupted while waiting
-   */
+  @Override
   public boolean awaitLast(long timeoutMillis) throws InterruptedException
   {
     return done.await(timeoutMillis, TimeUnit.MILLISECONDS);

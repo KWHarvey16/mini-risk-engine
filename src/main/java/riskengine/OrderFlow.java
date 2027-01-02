@@ -7,7 +7,7 @@ import java.util.SplittableRandom;
  * still open. The same seed always gives the same events. It allocates nothing after construction,
  * so that any garbage in a measurement comes from the code being measured.
  */
-public final class OrderFlow
+public final class OrderFlow implements EventSource
 {
 
   /** Number of clients. */
@@ -65,11 +65,7 @@ public final class OrderFlow
     return limits;
   }
 
-  /**
-   * Fills in the next event. Sequence, intended time and result are left alone.
-   *
-   * @param event the event to overwrite
-   */
+  @Override
   public void next(OrderEvent event)
   {
     boolean isNew = openCount < MAX_OPEN_ORDERS && random.nextInt(100) < 50;

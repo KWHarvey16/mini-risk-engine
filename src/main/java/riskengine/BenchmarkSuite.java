@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.ToLongFunction;
+import riskengine.aeron.RoundTripRun;
 
 /**
  * Measures every setup several times, each run in its own JVM, and prints a summary. Settings are
@@ -21,6 +22,11 @@ import java.util.function.ToLongFunction;
  * <p>This code measures setups C and D with the journal added, unless its folder is "none". The
  * four setups in the spec have no journal, and are measured from Git tags: A and B from
  * {@code allocating-baseline-4}, C and D from {@code no-allocation-baseline-4}.
+ *
+ * <p>With {@code bench.transport} set to "aeron", the generator has a process of its own and the
+ * latency is a round trip: see {@link RoundTripRun}. The CPUs are then the engine's, and
+ * {@code bench.clientCpus} has those of the generator's process. Results go to files that start
+ * with {@code aeron_}.
  *
  * <p>With {@code bench.jfr} set to true, each JVM also makes a Flight Recorder file. Recording
  * slows the run and allocates memory of its own, so those results go to files that start with
@@ -45,6 +51,12 @@ public final class BenchmarkSuite
     COLLECTOR_FLAGS.put("D", List.of("-XX:+UnlockExperimentalVMOptions", "-XX:+UseEpsilonGC",
         "-XX:+ExitOnOutOfMemoryError"));
   }
+
+  /** The {@code bench.transport} that keeps everything in one process. */
+  private static final String RING = "ring";
+
+  /** The {@code bench.transport} that gives the generator its own process. */
+  private static final String AERON = "aeron";
 
   /**
    * One combination of the settings that can be lists.
@@ -80,12 +92,25 @@ public final class BenchmarkSuite
     List<Variant> variants = variants(System.getProperty("bench.rate"),
         System.getProperty("bench.wait"), System.getProperty("bench.cpus"),
         System.getProperty("bench.journalDir"));
+    String transport = System.getProperty("bench.transport");
+    if (!transport.equals(RING) && !transport.equals(AERON)) {
+      throw new IllegalArgumentException("unknown transport: " + transport);
+    }
+    boolean aeron = transport.equals(AERON);
+    ClientCpus clientCpus = ClientCpus.parse(System.getProperty("bench.clientCpus"));
+    if (!aeron && !clientCpus.equals(ClientCpus.UNPINNED)) {
+      throw new IllegalArgumentException("bench.clientCpus needs bench.transport=aeron");
+    }
+    for (Variant variant : variants) {
+      clientCpus.requireSeparateFrom(variant.cpus());
+    }
     String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss"));
     Path file = Path.of("results",
-        (Boolean.getBoolean("bench.jfr") ? "jfr_" : "journal_") + time + ".csv");
+        (Boolean.getBoolean("bench.jfr") ? "jfr_" : aeron ? "aeron_" : "journal_") + time
+            + ".csv");
     Files.createDirectories(file.getParent());
     for (Variant variant : variants) {
-      if (!variant.journalDir().equals(BenchmarkRun.NO_JOURNAL)
+      if (!variant.journalDir().equals(RunSettings.NO_JOURNAL)
           && !Files.isDirectory(Path.of(variant.journalDir()))) {
         throw new IllegalArgumentException("no such folder: " + variant.journalDir());
       }
@@ -189,9 +214,9 @@ public final class BenchmarkSuite
   }
 
   /**
-   * Runs {@link BenchmarkRun} in a new JVM and waits for it to finish. The JVM's pause log and
-   * any Flight Recorder file go next to the results file. Its journal goes to the variant's
-   * folder, and is deleted after the run.
+   * Runs {@link BenchmarkRun} or {@link RoundTripRun} in a new JVM and waits for it to finish. The
+   * JVM's pause log and any Flight Recorder file go next to the results file. Its journal goes to
+   * the variant's folder, and is deleted after the run.
    *
    * @param variant the settings to measure
    * @param run which repetition this is
@@ -226,11 +251,20 @@ public final class BenchmarkSuite
       command.add("-XX:StartFlightRecording=settings=profile,filename=" + recording);
     }
     command.add("--enable-native-access=ALL-UNNAMED"); // Pinning calls the operating system.
+    boolean aeron = System.getProperty("bench.transport").equals(AERON);
+    if (aeron) {
+      // Aeron's buffers use an internal class of the JDK, which it does not open to other code.
+      command.add("--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED");
+    }
     command.addAll(List.of("-Dbench.cpu=" + cpu, "-cp", System.getProperty("java.class.path"),
-        BenchmarkRun.class.getName(), setup, String.valueOf(run), String.valueOf(variant.rate()),
+        (aeron ? RoundTripRun.class : BenchmarkRun.class).getName(), setup, String.valueOf(run),
+        String.valueOf(variant.rate()),
         warmup, System.getProperty("bench.messages"), file.toString(), pauseLog.toString(),
         journal.toString(), variant.waitMode().label(), variant.cpus().label(),
         variant.journalDir()));
+    if (aeron) {
+      command.add(System.getProperty("bench.clientCpus"));
+    }
     int exitCode = new ProcessBuilder(command).inheritIO().start().waitFor();
     Files.deleteIfExists(journal);
     if (exitCode != 0) {

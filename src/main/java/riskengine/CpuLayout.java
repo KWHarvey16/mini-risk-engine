@@ -70,7 +70,7 @@ public record CpuLayout(int generator, int journal, int risk, int recorder)
    * @param cpu one of this layout's CPUs
    * @throws IllegalStateException if the thread cannot be pinned to that CPU
    */
-  static void pinCurrentThread(int cpu)
+  public static void pinCurrentThread(int cpu)
   {
     if (cpu != ANY) {
       CpuPinning.pinCurrentThread(cpu);

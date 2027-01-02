@@ -50,6 +50,22 @@ middle of a run and checks this.
 The file is never forced to disk. It survives a crash of the process, but **a power loss or a crash
 of the operating system can lose messages**.
 
+### Two processes
+
+The generator can also run in a process of its own, which is closer to a real client. The two
+processes talk through shared memory with Aeron:
+
+1. The **generator** sends each order to the engine's process.
+2. The engine's **order receiver** copies it into the ring buffer. The journal and the risk handler
+   work as before.
+3. The **reply sender** takes the place of the recorder, and sends the result back.
+4. The **reply receiver**, in the generator's process, measures the latency.
+
+This latency is a round trip: from when an order should have been sent to when its reply arrives.
+Both times come from the clock of the generator's process.
+
+There are no results for this yet.
+
 ## Low-latency design
 
 These are the techniques that the project uses to keep latency low and steady. Times are in
@@ -690,6 +706,23 @@ export JDK_JAVA_OPTIONS="-XX:ObjectAlignmentInBytes=64"
 logical CPUs can share a physical core, and busy-spinning threads should not share one. On Linux,
 `lscpu -e` shows which core each CPU belongs to. Pinning works on Linux and Windows. It does not
 keep other programs off those CPUs; the Linux boot option `isolcpus` does that for most of them.
+
+### Two processes over Aeron
+
+Measure the round trip between two processes:
+
+```
+mvn compile exec:exec "-Dbench.transport=aeron"
+```
+
+There are six busy threads with the journal, and five without it. `bench.cpus` has the engine's four:
+the order receiver, journal, risk handler and reply sender. `bench.clientCpus` has the generator and
+the reply receiver, for example `"-Dbench.cpus=2+3+4+5" "-Dbench.clientCpus=0+1"`. `bench.wait`
+applies only to the journal, risk handler and reply sender. The other threads always busy-spin. The
+results files start with `aeron_`.
+
+Aeron uses an internal class of the JDK, so it needs the JVM flag
+`--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED`. The suite and `mvn verify` add it.
 
 ### Finding out why
 
