@@ -18,7 +18,9 @@
     <checkstyle.version>14.6.0</checkstyle.version>
 
     <!-- Benchmark settings. Change one with, for example, "-Dbench.rate=200000". -->
-    <!-- These four can be lists, such as "-Dbench.wait=busy-spin,yielding". -->
+    <!-- These five can be lists, such as "-Dbench.wait=busy-spin,yielding". -->
+    <!-- C uses G1 and D uses Epsilon. -->
+    <bench.setups>C,D</bench.setups>
     <bench.rate>100000</bench.rate>
     <!-- busy-spin, yielding, sleeping or blocking. -->
     <bench.wait>busy-spin</bench.wait>
@@ -94,6 +96,7 @@
           <arguments>
             <argument>-classpath</argument>
             <classpath/>
+            <argument>-Dbench.setups=${bench.setups}</argument>
             <argument>-Dbench.rate=${bench.rate}</argument>
             <argument>-Dbench.wait=${bench.wait}</argument>
             <argument>-Dbench.cpus=${bench.cpus}</argument>

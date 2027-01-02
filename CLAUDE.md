@@ -56,8 +56,9 @@ A learning project in low-latency Java. Read private/SPEC.md (not in Git) before
   could finish even though the hot path allocates.
 - `OrderFlow` allocates nothing, so that garbage comes only from the code being measured.
 - Every run has its own JVM, and the variants alternate.
-- `bench.rate`, `bench.wait`, `bench.cpus` and `bench.journalDir` can be lists separated by commas.
-  Every combination is measured. The defaults, `busy-spin`, `none` and `results`, are what
+- `bench.setups`, `bench.rate`, `bench.wait`, `bench.cpus` and `bench.journalDir` can be lists
+  separated by commas. Every combination is measured. `bench.setups` is `C,D` by default. The other
+  defaults, `busy-spin`, `none` and `results`, are what
   milestones 2 to 4 used.
 - `bench.jfr=true` adds a Flight Recorder file to each run. Those runs explain results and are never
   used as results. Their files start with `jfr_`.

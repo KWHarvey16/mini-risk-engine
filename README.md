@@ -669,8 +669,9 @@ mvn clean compile exec:exec "-Dbench.cpus=none,2+3+4+5" "-Dbench.messages=100000
 
 ### Tuning runs
 
-`bench.rate`, `bench.wait`, `bench.cpus` and `bench.journalDir` can each be a list. The suite
-measures every combination, so change one or two at a time. The quotes are needed in PowerShell.
+`bench.setups`, `bench.rate`, `bench.wait`, `bench.cpus` and `bench.journalDir` can each be a list.
+The suite measures every combination, so change one or two at a time. `-Dbench.setups=D` measures
+only setup D, which takes half the time. The quotes are needed in PowerShell.
 
 Compare the wait modes, with pinned threads and the journal in memory (Linux only):
 

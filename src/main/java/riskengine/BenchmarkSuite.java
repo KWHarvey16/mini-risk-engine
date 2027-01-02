@@ -15,9 +15,9 @@ import riskengine.aeron.RoundTripRun;
 
 /**
  * Measures every setup several times, each run in its own JVM, and prints a summary. Settings are
- * system properties that start with {@code bench.}; the defaults are in pom.xml. The rate, wait
- * mode, CPUs and journal folder can each be a list separated by commas, and every combination is
- * measured.
+ * system properties that start with {@code bench.}; the defaults are in pom.xml. The setup, rate,
+ * wait mode, CPUs and journal folder can each be a list separated by commas, and every combination
+ * is measured.
  *
  * <p>This code measures setups C and D with the journal added, unless its folder is "none". The
  * four setups in the spec have no journal, and are measured from Git tags: A and B from
@@ -89,7 +89,8 @@ public final class BenchmarkSuite
     int runs = Integer.getInteger("bench.runs");
     String warmup = System.getProperty("bench.warmup");
     // Read before anything runs, so that a mistake in a setting is reported at once.
-    List<Variant> variants = variants(System.getProperty("bench.rate"),
+    List<Variant> variants = variants(System.getProperty("bench.setups"),
+        System.getProperty("bench.rate"),
         System.getProperty("bench.wait"), System.getProperty("bench.cpus"),
         System.getProperty("bench.journalDir"));
     String transport = System.getProperty("bench.transport");
@@ -125,7 +126,8 @@ public final class BenchmarkSuite
       }
     }
     // Without a warm-up, measure each setup only with the first of each setting.
-    for (Variant variant : variants.subList(0, COLLECTOR_FLAGS.size())) {
+    int setups = System.getProperty("bench.setups").split(",", -1).length;
+    for (Variant variant : variants.subList(0, setups)) {
       startRun(variant, 1, "0", cpu, file);
     }
 
@@ -140,6 +142,7 @@ public final class BenchmarkSuite
    * Lists every combination of the settings. The setups change fastest, so the first few variants
    * are all the setups with the first of each setting.
    *
+   * @param setups letters of setups, separated by commas
    * @param rates messages per second, separated by commas
    * @param waitModes labels of wait modes, separated by commas
    * @param cpus labels of CPU layouts, separated by commas
@@ -147,14 +150,22 @@ public final class BenchmarkSuite
    * @return the variants, in the order to measure them
    * @throws IllegalArgumentException if a setting cannot be read
    */
-  static List<Variant> variants(String rates, String waitModes, String cpus, String journalDirs)
+  static List<Variant> variants(String setups, String rates, String waitModes, String cpus,
+      String journalDirs)
   {
+    List<String> setupList = List.of(setups.split(",", -1));
+    for (String setup : setupList) {
+      if (!COLLECTOR_FLAGS.containsKey(setup)) {
+        throw new IllegalArgumentException(
+            "setups must be from " + COLLECTOR_FLAGS.keySet() + ", but were " + setups);
+      }
+    }
     List<Variant> variants = new ArrayList<>();
     for (String rate : rates.split(",", -1)) {
       for (String waitMode : waitModes.split(",", -1)) {
         for (String layout : cpus.split(",", -1)) {
           for (String journalDir : journalDirs.split(",", -1)) {
-            for (String setup : COLLECTOR_FLAGS.keySet()) {
+            for (String setup : setupList) {
               variants.add(new Variant(setup, Long.parseLong(rate), WaitMode.parse(waitMode),
                   CpuLayout.parse(layout), journalDir));
             }
