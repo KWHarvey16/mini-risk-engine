@@ -217,7 +217,7 @@ microseconds, except in the [Rates](#rates) section. They are all from one physi
 | JDK | OpenJDK 25.0.5.1 |
 | Message rate | 100,000 a second, except in [Rates](#rates) |
 | Messages | 1,000,000 to warm up (10,000,000 for rates of 2,000,000 and above), then 10,000,000 measured |
-| Heap | 256 MB. For setup D, 256 MB in Rates and Memory alignment, and 64 MB elsewhere |
+| Heap | 256 MB, except for one test of [a larger heap](#a-garbage-collection-with-no-garbage-from-the-messages). For setup D, 256 MB in Rates and Memory alignment, and 64 MB elsewhere |
 | JVM flags | `-Xms` equal to `-Xmx`, `-XX:+AlwaysPreTouch`, the collector, and `-XX:ObjectAlignmentInBytes=64` except where noted |
 
 The results are in three groups, which are not directly comparable:
@@ -627,7 +627,7 @@ on cores 2 to 5. The generator and the reply receiver were placed in two ways:
 - **Sharing a core added about 0.14 µs more.** The reply receiver also moved to the other group of
   cores, which has its own L3 cache, so sharing may not be the whole reason.
 - **The slowest messages changed little.** Apart from one run, explained below, the maximum of every
-  Aeron run with a warm-up was 67 µs or less.
+  Aeron run in the table was 67 µs or less.
 - **The journal cost about the same in both versions**, 0.10 to 0.13 µs at p50.
 - **Runs without a warm-up were much worse with Aeron.** Their maximums were 2.6 to 7.7 ms, against
   0.14 ms with one process. Garbage collection explains part of that for C, but D never collects.
@@ -645,8 +645,22 @@ about 14 MB. So the likely explanation is that starting Aeron almost fills that 
 background threads slowly fill the rest. With one process, less is created at the start, and G1
 never collected.
 
+**A larger heap avoided it.** G1 makes its space for new objects larger in a larger heap. Setup C
+was measured again with 1 GB instead of 256 MB, and neither JVM collected or paused in any of the 11
+runs. These are five runs each, with the shared core:
+
+| Journal | Heap | p50 (µs) | p99 (µs) | p99.9 (µs) | Median max (µs) | Highest max (µs) | Runs with a collection |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| None | 256 MB | 0.992 | 1.670 | 2.018 | 34 | 4,911 | 5 of 5 |
+| None | 1 GB | 1.002 | 1.672 | 2.018 | 31 | 73 | 0 of 5 |
+| Memory (`/dev/shm`) | 256 MB | 1.116 | 1.838 | 2.207 | 47 | 67 | 5 of 5 |
+| Memory (`/dev/shm`) | 1 GB | 1.131 | 1.842 | 2.211 | 45 | 47 | 0 of 5 |
+
+The percentiles stayed the same, so the larger heap cost nothing here. It had its own batch, so
+small differences between the rows mean little.
+
 Allocating nothing for each message is therefore not enough to rule out a pause. What is left from
-starting the program counts too. A larger heap should avoid it, but that has not been measured yet.
+starting the program counts too, and the heap needs room for it.
 
 ## What surprised me
 
@@ -790,7 +804,8 @@ mvn compile exec:exec "-Dbench.transport=aeron" "-Dbench.cpus=2+9+4+5" "-Dbench.
 mvn compile exec:exec "-Dbench.cpus=2+3+4+5" "-Dbench.journalDir=none,/dev/shm"
 ```
 
-In the second one, CPU 9 is for the journal's thread, which does not exist without a journal.
+For the test with a larger heap, add `"-Dbench.setups=C" "-Dbench.heap=1g"` to the first one. In the
+second one, CPU 9 is for the journal's thread, which does not exist without a journal.
 
 Aeron uses an internal class of the JDK, so it needs the JVM flag
 `--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED`. The suite and `mvn verify` add it.
